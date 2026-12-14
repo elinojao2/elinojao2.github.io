@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f5f6fa">
+<title>OneFiftynine · Electric Billing</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-title" content="159 Bills">
+<style>
+:root{
+  --bg:#f5f6fa;--surface:#fff;--ink:#0f172a;--ink2:#334155;--mute:#64748b;--line:#e6e8ef;--soft:#f8fafc;
+  --pri:#4f46e5;--pri-50:#eef2ff;--ok:#059669;--ok-50:#ecfdf5;--bad:#e11d48;--bad-50:#fff1f2;--warn:#b45309;--warn-50:#fffbeb;
+  --side:#0b1220;--r:16px;--sh:0 1px 2px rgba(15,23,42,.04),0 6px 20px rgba(15,23,42,.06)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;font-size:15px}
+button{font-family:inherit;cursor:pointer}
+svg{flex-shrink:0}
+.hidden{display:none!important}
+
+/* ---------- layout ---------- */
+.side{position:fixed;inset:0 auto 0 0;width:250px;background:var(--side);color:#cbd5e1;padding:24px 14px;display:none;flex-direction:column;z-index:10}
+.brand{display:flex;gap:12px;align-items:center;padding:0 8px 28px}
+.logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#6366f1,#06b6d4);display:grid;place-items:center;color:#fff;box-shadow:0 6px 18px rgba(99,102,241,.45)}
+.brand .nm{color:#fff;font-weight:700;font-size:16px;letter-spacing:-.01em}
+.brand .sb{font-size:12px;color:#64748b}
+.navitem{display:flex;gap:12px;align-items:center;padding:11px 12px;border-radius:10px;color:#94a3b8;font-size:15px;border:0;background:none;width:100%;text-align:left;margin-bottom:2px}
+.navitem:hover{color:#e2e8f0}
+.navitem.active{background:rgba(255,255,255,.08);color:#fff}
+.count{margin-left:auto;background:var(--bad);color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:2px 8px}
+.side-foot{margin-top:auto;font-size:12px;color:#64748b;padding:12px;border-top:1px solid rgba(255,255,255,.06);display:flex;gap:8px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.2)}
+.content{min-height:100vh;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+.topbar{position:sticky;top:0;z-index:6;background:rgba(245,246,250,.86);backdrop-filter:saturate(180%) blur(14px);-webkit-backdrop-filter:saturate(180%) blur(14px);
+  padding:14px 20px;padding-top:max(14px,env(safe-area-inset-top));display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}
+.topbar h1{font-size:22px;margin:0;flex:1;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .sub{font-size:13px;color:var(--mute);font-weight:500}
+.page{max-width:1200px;margin:0 auto;padding:20px}
+.tabbar{position:fixed;bottom:0;left:0;right:0;background:rgba(255,255,255,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:6}
+.tabbar button{flex:1;border:0;background:none;padding:9px 0 7px;color:var(--mute);font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:3px;position:relative}
+.tabbar button.active{color:var(--pri)}
+.tabbar .count{position:absolute;top:4px;left:calc(50% + 6px);margin:0;padding:1px 6px}
+@media(min-width:900px){.side{display:flex}.content{margin-left:250px;padding-bottom:30px}.tabbar{display:none}.page{padding:28px}}
+
+/* ---------- elements ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:11px;padding:10px 15px;font-size:15px;font-weight:600;background:var(--pri);color:#fff;white-space:nowrap;transition:transform .08s,filter .15s}
+.btn:active{transform:scale(.97)}
+.btn:hover{filter:brightness(1.06)}
+.btn.ghost{background:#eef0f5;color:var(--ink)}
+.btn.ok{background:var(--ok)}.btn.danger{background:var(--bad)}
+.btn.light{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.14)}
+.btn.sm{padding:7px 11px;font-size:13px;border-radius:9px}
+.btn.block{width:100%}
+.icon-btn{border:0;background:#eef0f5;color:var(--ink2);width:34px;height:34px;border-radius:9px;display:inline-grid;place-items:center}
+.icon-btn.dark{background:rgba(255,255,255,.12);color:#fff}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;white-space:nowrap}
+.chip.ok{background:var(--ok-50);color:var(--ok)}.chip.bad{background:var(--bad-50);color:var(--bad)}
+.chip.warn{background:var(--warn-50);color:var(--warn)}.chip.neutral{background:#f1f5f9;color:var(--ink2)}
+.chip.pri{background:var(--pri-50);color:var(--pri)}.chip.glass{background:rgba(255,255,255,.12);color:#e0e7ff}
+.lbl{font-size:12.5px;color:var(--mute);display:flex;align-items:center;gap:5px}
+.big{font-size:26px;font-weight:750;letter-spacing:-.02em}
+.muted{color:var(--mute)}
+input,select,textarea{width:100%;font-size:16px;padding:11px 12px;border:1px solid #d9dde7;border-radius:11px;background:#fff;color:var(--ink);font-family:inherit;outline:none;transition:border .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{border-color:var(--pri);box-shadow:0 0 0 4px rgba(79,70,229,.12)}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;margin:0;accent-color:var(--pri);box-shadow:none}
+label.f{display:block;font-size:13px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
+.opt{display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:11px;margin-top:8px;font-size:15px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.err{color:var(--bad);font-size:13.5px;margin-top:8px;font-weight:500}
+
+/* ---------- tiles ---------- */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--sh);display:flex;gap:14px;align-items:center}
+.tile .ti{width:46px;height:46px;border-radius:13px;display:grid;place-items:center}
+.tile .tv{font-size:22px;font-weight:750;letter-spacing:-.02em;margin-top:2px}
+
+/* ---------- building ---------- */
+.bsec{margin-top:30px}
+.bcard{background:radial-gradient(120% 140% at 0% 0%,#4338ca 0%,#312e81 45%,#1e1b4b 100%);color:#fff;border-radius:22px;padding:22px;box-shadow:0 12px 30px rgba(49,46,129,.25)}
+.bcard.sub{background:radial-gradient(120% 140% at 0% 0%,#0e7490 0%,#155e75 40%,#0f172a 100%);box-shadow:0 12px 30px rgba(14,116,144,.22)}
+.bc-top{display:flex;gap:14px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#c7d2fe;display:flex;gap:6px;align-items:center}
+.bcard.sub .eyebrow{color:#a5f3fc}
+.bcard h2{margin:6px 0 10px;font-size:26px;letter-spacing:-.02em}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.bc-actions{display:flex;gap:8px;flex-wrap:wrap}
+.bc-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;margin-top:18px}
+@media(max-width:720px){.bc-grid{grid-template-columns:1fr}}
+.panel{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:14px}
+.panel .lbl{color:#c7d2fe}
+.bcard.sub .panel .lbl{color:#a5f3fc}
+.progress{height:8px;background:rgba(255,255,255,.16);border-radius:99px;overflow:hidden;margin-top:10px}
+.progress>i{display:block;height:100%;background:linear-gradient(90deg,#34d399,#10b981);border-radius:99px}
+.progress.light{background:#eef0f5}
+
+/* ---------- reader (type meter reading) ---------- */
+.reader{border-radius:14px;padding:12px;background:var(--soft);border:1px dashed #cbd5e1}
+.reader.dark{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18)}
+.reader-top{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;font-weight:600;color:var(--ink2);margin-bottom:8px;flex-wrap:wrap}
+.reader-top span:last-child{color:var(--mute);font-weight:500}
+.reader.dark .reader-top{color:#e0e7ff}.reader.dark .reader-top span:last-child{color:#a5b4fc}
+.reader-row{display:flex;gap:8px}
+.reader input{font-size:19px;font-weight:650;letter-spacing:.01em}
+.reader.dark input{background:#fff}
+.rprev{font-size:13px;color:var(--ink2);margin-top:8px;min-height:18px;line-height:1.45}
+.reader.dark .rprev{color:#e0e7ff}
+.rprev.e{color:var(--bad);font-weight:600}.reader.dark .rprev.e{color:#fecdd3}
+
+/* ---------- room cards ---------- */
+.rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;margin-top:14px}
+.rcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:16px;display:flex;flex-direction:column;gap:13px}
+.rc-head{display:flex;gap:12px;align-items:center}
+.avatar{width:42px;height:42px;border-radius:12px;background:var(--pri-50);color:var(--pri);display:grid;place-items:center;font-weight:750;font-size:16px}
+.avatar.sub{background:#ecfeff;color:#0e7490}
+.grow{flex:1;min-width:0}
+.rname{font-weight:700;font-size:16.5px;letter-spacing:-.01em}
+.rsub{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}
+.stepper button{border:0;background:var(--soft);width:30px;height:28px;font-size:17px;color:var(--ink2)}
+.stepper span{padding:0 8px;font-weight:650;font-size:13px;display:flex;gap:4px;align-items:center}
+.rc-amt{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;background:var(--soft);border-radius:12px;padding:10px 12px}
+.rc-amt .amt{font-size:21px;font-weight:750;letter-spacing:-.02em}
+.bal{text-align:right;font-size:12px;color:var(--bad);font-weight:600}
+.bal b{font-size:15px}
+.rc-foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:auto}
+.rc-foot .icon-btn{margin-left:auto}
+
+/* ---------- bills ---------- */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:18px}
+.bill{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:16px;margin-bottom:12px}
+.bill-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.btitle{font-weight:700;font-size:15.5px;margin-bottom:3px}
+.bill .amt{font-size:24px;font-weight:750;letter-spacing:-.02em;margin-bottom:4px}
+.kvs{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-top:12px}
+.kv{background:var(--soft);border-radius:10px;padding:8px 10px}
+.kv .k{font-size:11.5px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.kv .v{font-weight:650;margin-top:2px}
+.bill-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.section-title{display:flex;justify-content:space-between;align-items:center;margin:26px 0 12px}
+.section-title h3{margin:0;font-size:17px;letter-spacing:-.01em}
+.rlist{margin-top:12px;border-top:1px solid var(--line)}
+.rline{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rline .grow b{font-weight:650}
+
+/* ---------- reports ---------- */
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;font-weight:700;padding:10px 8px;border-bottom:1px solid var(--line)}
+td{padding:12px 8px;border-bottom:1px solid var(--line)}
+td.n,th.n{text-align:right}
+.barw{background:#eef0f5;border-radius:99px;height:6px;margin-top:6px;overflow:hidden}.barw i{display:block;height:100%;background:var(--pri);border-radius:99px}
+
+/* ---------- modal / toast / empty ---------- */
+.modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.5);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);display:flex;align-items:flex-end;justify-content:center;z-index:40;animation:fade .15s}
+.modal{background:#fff;width:100%;max-width:620px;max-height:92vh;overflow:auto;border-radius:22px 22px 0 0;padding:22px;padding-bottom:max(22px,env(safe-area-inset-bottom));animation:up .2s ease-out}
+@media(min-width:700px){.modal-bg{align-items:center}.modal{border-radius:22px}}
+.modal h2{margin:0;font-size:21px;letter-spacing:-.02em}
+.modal .mh{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.calc{background:var(--pri-50);border-radius:12px;padding:12px 14px;margin-top:16px;font-size:14.5px;line-height:1.55;color:#312e81}
+.prow{display:grid;grid-template-columns:1fr 92px 110px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.prow input{padding:8px;text-align:center}
+.prow .amt{text-align:right;font-weight:650}
+.seg{display:flex;background:#eef0f5;border-radius:11px;padding:4px;gap:4px}
+.seg button{flex:1;border:0;background:none;padding:9px;border-radius:8px;font-weight:600;color:var(--ink2);font-size:14px}
+.seg button.on{background:#fff;color:var(--pri);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.m-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+.toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 16px;border-radius:13px;display:flex;gap:16px;align-items:center;z-index:60;box-shadow:0 12px 30px rgba(0,0,0,.25);font-size:14px;font-weight:500;max-width:92vw;animation:up .2s}
+.toast button{background:none;border:0;color:#a5b4fc;font-weight:700;font-size:14px;padding:0}
+@media(min-width:900px){.toast{bottom:28px;left:calc(50% + 125px)}}
+.empty{text-align:center;padding:48px 20px}
+.empty .ei{width:64px;height:64px;border-radius:18px;background:var(--pri-50);color:var(--pri);display:grid;place-items:center;margin:0 auto 14px}
+.empty h3{margin:0 0 6px;font-size:19px}
+@keyframes up{from{transform:translate(var(--tx,0),16px);opacity:0}to{transform:translate(var(--tx,0),0);opacity:1}}
+.toast{--tx:-50%}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+</style>
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><div class="logo" id="logoIc"></div><div><div class="nm" id="brandName">OneFiftynine</div><div class="sb">Electric Billing</div></div></div>
+  <div id="sideNav"></div>
+  <div class="side-foot"><span class="dot"></span>Works offline · saved on this device</div>
+</aside>
+<div class="content">
+  <div class="topbar">
+    <button id="backBtn" class="icon-btn hidden" aria-label="Back"></button>
+    <h1 id="pageTitle">Dashboard</h1>
+    <div id="topActions"></div>
+  </div>
+  <div class="page" id="view"></div>
+</div>
+<nav class="tabbar" id="tabNav"></nav>
+<div id="modalRoot"></div>
+
+<script>
+/* =====================================================================
+   OneFiftynine Boardinghouse — Electric Billing (offline, IndexedDB)
+   buildings : {id, name, mode:'shared'|'submeter', startReading, startDate, notes}
+   rooms     : {id, buildingId, name, tenant, phone, occupants, startReading, startDate, notes}
+   bbills    : building bills for shared-meter buildings (split per person)
+   bills     : what each room owes — type 'room' (own meter) or 'share' (from a building bill)
+   ===================================================================== */
+const DB_NAME = 'ebill_db', DB_VER = 2;
+let db;
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, DB_VER);
+    r.onupgradeneeded = () => {
+      const d = r.result, t = r.transaction;
+      if (!d.objectStoreNames.contains('rooms')) d.createObjectStore('rooms', { keyPath: 'id', autoIncrement: true });
+      const bills = d.objectStoreNames.contains('bills') ? t.objectStore('bills') : d.createObjectStore('bills', { keyPath: 'id', autoIncrement: true });
+      if (!bills.indexNames.contains('roomId')) bills.createIndex('roomId', 'roomId');
+      if (!bills.indexNames.contains('bbillId')) bills.createIndex('bbillId', 'bbillId');
+      if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings', { keyPath: 'key' });
+      if (!d.objectStoreNames.contains('buildings')) d.createObjectStore('buildings', { keyPath: 'id', autoIncrement: true });
+      if (!d.objectStoreNames.contains('bbills')) d.createObjectStore('bbills', { keyPath: 'id', autoIncrement: true }).createIndex('buildingId', 'buildingId');
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const P = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const st = (n, mode = 'readonly') => db.transaction(n, mode).objectStore(n);
+const DB = {
+  all: n => P(st(n).getAll()),
+  get: (n, k) => P(st(n).get(k)),
+  put: (n, o) => { const c = { ...o }; if (c.id == null && n !== 'settings') delete c.id; return P(st(n, 'readwrite').put(c)); },
+  del: (n, k) => P(st(n, 'readwrite').delete(k)),
+  clear: n => P(st(n, 'readwrite').clear()),
+  billsOfRoom: id => P(st('bills').index('roomId').getAll(id)),
+  chargesOf: id => P(st('bills').index('bbillId').getAll(id)),
+  bbillsOf: id => P(st('bbills').index('buildingId').getAll(id)),
+};
+
+/* ================= SETTINGS ================= */
+const DEFAULTS = { name: 'OneFiftynine Boardinghouse', rate: 13, cycle: 30, roundUp: false };
+let SET = { ...DEFAULTS };
+async function loadSettings() { (await DB.all('settings')).forEach(r => SET[r.key] = r.value); }
+async function saveSetting(k, v) { SET[k] = v; await DB.put('settings', { key: k, value: v }); }
+
+// Bring data from older versions of this app up to date
+async function migrate() {
+  if (!SET.v3) {
+    if (SET.rate == null || SET.rate === 12) await saveSetting('rate', 13);
+    if (!SET.cycle) await saveSetting('cycle', 30);
+    await saveSetting('v3', true);
+  }
+  const rooms = await DB.all('rooms'), bills = await DB.all('bills');
+  const orphan = rooms.filter(r => r.buildingId == null);
+  if (orphan.length) {
+    const bs = await DB.all('buildings');
+    const bid = bs.length ? bs[0].id : await DB.put('buildings', { name: 'Building', mode: 'submeter', startReading: null, startDate: null, notes: '' });
+    for (const r of orphan) { r.buildingId = bid; if (r.occupants == null) r.occupants = 1; }
+  }
+  for (const r of rooms) {
+    if (r.startReading === undefined) {
+      const has = bills.some(b => b.roomId === r.id);
+      r.startReading = has ? (r.initialReading ?? 0) : (r.initialReading > 0 ? r.initialReading : null);
+      r.startDate = r.startDate || null;
+      await DB.put('rooms', r);
+    } else if (orphan.includes(r)) await DB.put('rooms', r);
+  }
+  for (const b of await DB.all('buildings')) if (b.startReading === undefined) {
+    b.startReading = b.initialReading > 0 ? b.initialReading : null; b.startDate = b.startDate || null; await DB.put('buildings', b);
+  }
+  for (const b of bills) if (!b.type || b.prevDate === undefined) {
+    b.type = b.type || 'room'; if (b.prevDate === undefined) { b.prevDate = null; b.days = null; }
+    await DB.put('bills', b);
+  }
+}
+
+/* ================= HELPERS ================= */
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+const view = $('#view');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const peso = n => '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtNum = n => Number(n || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 });
+const sum = arr => r2(arr.reduce((s, b) => s + (+b.amount || 0), 0));
+const num = v => { const n = parseFloat(v); return isNaN(n) ? null : n; };
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
+const byDate = a => a.slice().sort((x, y) => (y.readingDate || '').localeCompare(x.readingDate || '') || y.id - x.id);
+const plural = (n, w) => `${n} ${w}${n == 1 ? '' : 's'}`;
+const parseD = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const toISO = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const today = () => toISO(new Date());
+const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return toISO(d); };
+const daysBetween = (a, b) => Math.round((parseD(b) - parseD(a)) / 86400000);
+const fmtDate = s => s ? parseD(s).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+const fmtShort = s => s ? parseD(s).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }) : '—';
+const monthName = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-PH', { month: 'long', year: 'numeric' }); };
+const periodLabel = b => b.prevDate ? `${fmtShort(b.prevDate)} – ${fmtDate(b.readingDate)} · ${plural(b.days, 'day')}` : `Read ${fmtDate(b.readingDate)}`;
+const share = (total, ppl, up) => ppl ? (up ? Math.ceil(total / ppl) : r2(total / ppl)) : 0;
+const initials = n => (String(n).match(/\d+/) || [String(n).trim()[0] || '?'])[0].slice(0, 3).toUpperCase();
+
+const ICONS = {
+  bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20M6 15h4"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M8 17V11M13 17V7M18 17v-4"/>',
+  sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  wallet: '<path d="M20 7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16V7"/><path d="M17 14h.01"/>',
+  coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18M7 6h1v4M16.71 13.88l.7.71-2.82 2.82"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  gauge: '<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+};
+const ic = (n, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
+
+let toastTimer;
+function toast(msg, undo) {
+  $$('.toast').forEach(t => t.remove());
+  const d = document.createElement('div'); d.className = 'toast'; d.innerHTML = `<span>${esc(msg)}</span>`;
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = async () => { d.remove(); await undo(); toast('Undone'); }; d.appendChild(b); }
+  document.body.appendChild(d); clearTimeout(toastTimer); toastTimer = setTimeout(() => d.remove(), undo ? 7000 : 2400);
+}
+function openModal(title, body) {
+  $('#modalRoot').innerHTML = `<div class="modal-bg"><div class="modal"><div class="mh"><h2>${title}</h2><button class="icon-btn" id="mX">${ic('x', 18)}</button></div>${body}</div></div>`;
+  $('#modalRoot .modal-bg').onclick = e => { if (e.target.classList.contains('modal-bg')) closeModal(); };
+  $('#mX').onclick = closeModal;
+}
+function closeModal() { $('#modalRoot').innerHTML = ''; }
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+async function loadAll() {
+  const [buildings, rooms, bills, bbills] = await Promise.all([DB.all('buildings'), DB.all('rooms'), DB.all('bills'), DB.all('bbills')]);
+  return { buildings: buildings.sort(byName), rooms: rooms.sort(byName), bills, bbills };
+}
+
+/* ---------- reading history helpers ---------- */
+function roomLast(room, bills) {
+  const own = byDate(bills.filter(b => b.roomId === room.id && b.type === 'room'));
+  if (own[0]) return { reading: own[0].currReading, date: own[0].readingDate };
+  if (room.startReading != null) return { reading: room.startReading, date: room.startDate || null };
+  return null;
+}
+function bldLast(bld, bbills) {
+  const mine = byDate(bbills.filter(x => x.buildingId === bld.id));
+  const rd = mine.find(x => x.method === 'reading');
+  const reading = rd ? rd.currReading : bld.startReading;
+  if (reading == null) return null;
+  return { reading, date: mine[0] ? mine[0].readingDate : (bld.startDate || null) };
+}
+function dueChip(lastDate) {
+  if (!lastDate) return '';
+  const next = addDays(lastDate, SET.cycle), d = daysBetween(today(), next);
+  if (d < 0) return `<span class="chip bad">${ic('clock', 13)} Reading overdue ${plural(-d, 'day')}</span>`;
+  if (d === 0) return `<span class="chip warn">${ic('clock', 13)} Reading due today</span>`;
+  if (d <= 3) return `<span class="chip warn">${ic('clock', 13)} Reading due in ${plural(d, 'day')}</span>`;
+  return `<span class="chip neutral">${ic('cal', 13)} Next reading ${fmtShort(next)}</span>`;
+}
+const isDue = lastDate => !!lastDate && daysBetween(today(), addDays(lastDate, SET.cycle)) <= 3;
+const statusChip = b => !b ? '<span class="chip neutral">No bill yet</span>' : b.paid ? `<span class="chip ok">${ic('check', 12)} Paid</span>` : '<span class="chip bad">Unpaid</span>';
+
+/* ================= NAVIGATION ================= */
+const TABS = [['home', 'Dashboard', 'home'], ['unpaid', 'Unpaid', 'card'], ['reports', 'Reports', 'chart'], ['settings', 'Settings', 'sliders']];
+let current = { tab: 'home', roomId: null, buildingId: null };
+function go(state) { current = { tab: 'home', roomId: null, buildingId: null, ...state }; window.scrollTo(0, 0); render(); }
+$('#backBtn').innerHTML = ic('back', 20);
+$('#backBtn').onclick = () => go({ tab: current.tab });
+$('#logoIc').innerHTML = ic('bolt', 22);
+
+async function render() {
+  const data = await loadAll();
+  const unpaidN = data.bills.filter(b => !b.paid).length;
+  const navHtml = cls => TABS.map(([k, label, icon]) => `<button class="${cls} ${current.tab === k ? 'active' : ''}" data-tab="${k}">${ic(icon, cls === 'navitem' ? 19 : 22)}<span>${label}</span>${k === 'unpaid' && unpaidN ? `<span class="count">${unpaidN}</span>` : ''}</button>`).join('');
+  $('#sideNav').innerHTML = navHtml('navitem');
+  $('#tabNav').innerHTML = navHtml('');
+  $$('[data-tab]').forEach(b => b.onclick = () => go({ tab: b.dataset.tab }));
+  $('#brandName').textContent = (SET.name || 'OneFiftynine').replace(/\s*boarding\s*house\s*/i, '') || SET.name;
+  $('#backBtn').classList.toggle('hidden', !(current.roomId || current.buildingId));
+  $('#topActions').innerHTML = '';
+  if (current.tab === 'home') {
+    if (current.roomId) return renderRoom(data);
+    if (current.buildingId) return renderBuilding(data);
+    return renderHome(data);
+  }
+  if (current.tab === 'unpaid') return renderUnpaid(data);
+  if (current.tab === 'reports') return renderReports(data);
+  renderSettings();
+}
+function setTitle(t, sub) { $('#pageTitle').innerHTML = esc(t) + (sub ? `<div class="sub">${esc(sub)}</div>` : ''); }
+
+/* ================= DASHBOARD ================= */
+function readerHTML(kind, id, last, ppl, dark) {
+  const start = !last;
+  return `<div class="reader ${dark ? 'dark' : ''}" data-kind="${kind}" data-id="${id}" data-last="${last ? last.reading : ''}" data-ppl="${ppl}">
+    <div class="reader-top"><span>${ic('gauge', 13)} ${start ? 'Starting meter reading' : 'Present meter reading'}</span>
+      <span>${start ? 'First time only' : `Last ${fmtNum(last.reading)} kWh${last.date ? ' · ' + fmtShort(last.date) : ''}`}</span></div>
+    <div class="reader-row"><input class="rin" type="number" inputmode="decimal" enterkeyhint="done" placeholder="Type meter reading" aria-label="Meter reading">
+      <button class="btn ${dark ? '' : ''}" data-act="readSave">${ic('check', 16)} Save</button></div>
+    <div class="rprev">${start ? 'Saved as the starting point for billing' : `${peso(SET.rate)} per kWh · computes and saves automatically`}</div>
+  </div>`;
+}
+
+function roomCard(r, b, data) {
+  const shared = b.mode === 'shared';
+  const rb = byDate(data.bills.filter(x => x.roomId === r.id));
+  const lastBill = rb[0], due = sum(rb.filter(x => !x.paid)), occ = +r.occupants || 0;
+  const last = shared ? null : roomLast(r, data.bills);
+  return `<div class="rcard">
+    <div class="rc-head"><div class="avatar ${shared ? '' : 'sub'}">${esc(initials(r.name))}</div>
+      <div class="grow"><div class="rname">${esc(r.name)}</div><div class="rsub">${esc(r.tenant || 'No tenant name yet')}</div></div>
+      ${statusChip(lastBill)}</div>
+    <div class="rc-meta">
+      <div class="stepper"><button data-act="occ" data-id="${r.id}" data-d="-1" aria-label="Less persons">−</button><span>${ic('users', 13)} ${occ}</span><button data-act="occ" data-id="${r.id}" data-d="1" aria-label="More persons">+</button></div>
+      ${shared ? '<span class="chip pri">Shares main meter</span>' : (last ? dueChip(last.date) : '<span class="chip warn">Needs starting reading</span>')}
+    </div>
+    ${lastBill ? `<div class="rc-amt"><div><div class="lbl">${shared ? 'Latest share' : 'Latest bill'} · ${fmtShort(lastBill.readingDate)}</div><div class="amt">${peso(lastBill.amount)}</div></div>
+      ${due > 0 ? `<div class="bal">Balance<br><b>${peso(due)}</b></div>` : '<div class="bal" style="color:var(--ok)">All paid</div>'}</div>` : ''}
+    ${shared ? '' : readerHTML('room', r.id, last, occ, false)}
+    <div class="rc-foot">
+      ${lastBill && !lastBill.paid ? `<button class="btn ok sm" data-act="togglePaid" data-id="${lastBill.id}">${ic('check', 15)} Mark paid</button>` : ''}
+      ${lastBill ? `<button class="btn ghost sm" data-act="sendBill" data-id="${lastBill.id}">${ic('send', 15)} Send</button>` : ''}
+      <button class="btn ghost sm" data-act="openRoom" data-id="${r.id}">${ic('list', 15)} History</button>
+      <button class="icon-btn" data-act="editRoom" data-id="${r.id}" aria-label="Edit room">${ic('edit', 16)}</button>
+    </div></div>`;
+}
+
+function buildingSection(b, data) {
+  const br = data.rooms.filter(r => r.buildingId === b.id);
+  const ppl = br.reduce((s, r) => s + (+r.occupants || 0), 0);
+  const shared = b.mode === 'shared';
+  let head;
+  if (shared) {
+    const last = bldLast(b, data.bbills);
+    const lb = byDate(data.bbills.filter(x => x.buildingId === b.id))[0];
+    const ch = lb ? data.bills.filter(x => x.bbillId === lb.id) : [];
+    const paidN = ch.filter(x => x.paid).length, pct = ch.length ? Math.round(sum(ch.filter(x => x.paid)) / (sum(ch) || 1) * 100) : 0;
+    head = `<div class="bcard">
+      <div class="bc-top"><div><div class="eyebrow">${ic('building', 14)} One main meter · split per person</div><h2>${esc(b.name)}</h2>
+        <div class="chips"><span class="chip glass">${ic('users', 13)} ${plural(ppl, 'person')} · ${plural(br.length, 'room')}</span>${last ? dueChip(last.date) : '<span class="chip warn">Needs starting reading</span>'}</div></div>
+        <div class="bc-actions"><button class="btn light sm" data-act="openBuilding" data-id="${b.id}">${ic('list', 15)} Bills</button>
+          <button class="btn light sm" data-act="newBBill" data-id="${b.id}">${ic('sliders', 15)} Advanced</button>
+          <button class="btn light sm" data-act="addRoom" data-id="${b.id}">${ic('plus', 15)} Room</button>
+          <button class="icon-btn dark" data-act="editBuilding" data-id="${b.id}" aria-label="Edit building">${ic('edit', 16)}</button></div></div>
+      <div class="bc-grid">
+        ${readerHTML('bld', b.id, last, ppl, true)}
+        <div class="panel">${lb ? `<div class="lbl">${ic('cal', 13)} Latest bill · ${periodLabel(lb)}</div>
+            <div class="big" style="margin-top:4px">${peso(lb.total)}</div>
+            <div class="lbl" style="margin-top:2px">${peso(lb.perPerson)} per person${lb.kwh != null ? ' · ' + fmtNum(lb.kwh) + ' kWh' : ''}</div>
+            <div class="progress"><i style="width:${pct}%"></i></div>
+            <div class="lbl" style="margin-top:6px">${paidN} of ${plural(ch.length, 'room')} paid · ${pct}% collected</div>`
+          : `<div class="lbl">No building bill yet</div><div style="margin-top:6px;font-size:14px;color:#e0e7ff;line-height:1.5">Type the main meter reading. The bill is divided by the ${plural(ppl, 'person')} staying and each room gets its share.</div>`}</div>
+      </div></div>`;
+  } else {
+    const bills = data.bills.filter(x => br.some(r => r.id === x.roomId));
+    const un = sum(bills.filter(x => !x.paid));
+    head = `<div class="bcard sub">
+      <div class="bc-top"><div><div class="eyebrow">${ic('gauge', 14)} Each room has its own meter</div><h2>${esc(b.name)}</h2>
+        <div class="chips"><span class="chip glass">${ic('users', 13)} ${plural(ppl, 'person')} · ${plural(br.length, 'room')}</span>
+          <span class="chip glass">${ic('bolt', 13)} ${peso(SET.rate)}/kWh</span>${un > 0 ? `<span class="chip glass">Unpaid ${peso(un)}</span>` : ''}</div></div>
+        <div class="bc-actions"><button class="btn light sm" data-act="addRoom" data-id="${b.id}">${ic('plus', 15)} Room</button>
+          <button class="icon-btn dark" data-act="editBuilding" data-id="${b.id}" aria-label="Edit building">${ic('edit', 16)}</button></div></div></div>`;
+  }
+  const rooms = br.length ? `<div class="rooms">${br.map(r => roomCard(r, b, data)).join('')}</div>`
+    : `<div class="card empty" style="margin-top:14px"><h3>No rooms yet</h3><button class="btn" data-act="addRoom" data-id="${b.id}">${ic('plus', 16)} Add room</button></div>`;
+  return `<section class="bsec">${head}${rooms}</section>`;
+}
+
+function renderHome(data) {
+  setTitle('Dashboard', SET.name);
+  $('#topActions').innerHTML = `<button class="btn sm" data-act="addBuilding">${ic('plus', 15)} Building</button>`;
+  const { buildings, rooms, bills, bbills } = data;
+  if (!buildings.length) {
+    view.innerHTML = `<div class="card empty"><div class="ei">${ic('bolt', 30)}</div><h3>Welcome to ${esc(SET.name)}</h3>
+      <p class="muted" style="max-width:460px;margin:0 auto 20px;line-height:1.55">Set up your two buildings in one tap:<br>
+      <b>Building 1</b> — 5 rooms × 3 persons, one main meter divided per person.<br>
+      <b>Building 2</b> — 7 rooms with their own meters (3 rooms × 4 persons, 4 rooms × 2 persons).</p>
+      <button class="btn" data-act="quickSetup">${ic('bolt', 16)} Set up my 2 buildings</button>
+      <div style="margin-top:12px"><button class="btn ghost sm" data-act="addBuilding">Add a building manually</button></div></div>`;
+    return;
+  }
+  const m = today().slice(0, 7);
+  const un = bills.filter(b => !b.paid);
+  const collected = sum(bills.filter(b => b.paid && (b.paidDate || '').startsWith(m)));
+  const billed = sum(bills.filter(b => (b.readingDate || '').startsWith(m)));
+  let dueN = 0;
+  for (const b of buildings) {
+    if (b.mode === 'shared') { const l = bldLast(b, bbills); if (!l || isDue(l.date)) dueN++; }
+    else rooms.filter(r => r.buildingId === b.id).forEach(r => { const l = roomLast(r, bills); if (!l || isDue(l.date)) dueN++; });
+  }
+  const tile = (icon, bg, fg, label, val) => `<div class="tile"><div class="ti" style="background:${bg};color:${fg}">${ic(icon, 22)}</div><div><div class="lbl">${label}</div><div class="tv">${val}</div></div></div>`;
+  view.innerHTML = `<div class="tiles">
+      ${tile('wallet', 'var(--bad-50)', 'var(--bad)', `Unpaid · ${plural(un.length, 'bill')}`, peso(sum(un)))}
+      ${tile('coins', 'var(--ok-50)', 'var(--ok)', 'Collected this month', peso(collected))}
+      ${tile('bolt', 'var(--pri-50)', 'var(--pri)', 'Billed this month', peso(billed))}
+      ${tile('clock', 'var(--warn-50)', 'var(--warn)', 'Meters to read', dueN)}
+    </div>` + buildings.map(b => buildingSection(b, data)).join('');
+}
+
+/* ================= ROOM DETAIL ================= */
+function billCard(b, label) {
+  const sh = b.type === 'share';
+  const kv = (k, v) => `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+  const kvs = sh
+    ? kv('Building bill', peso(b.buildingTotal)) + kv('Split', `${plural(b.totalPersons, 'person')}`) + kv('Per person', peso(b.perPerson)) + kv('In room', plural(b.persons, 'person'))
+    : kv('Reading', `${fmtNum(b.prevReading)} → ${fmtNum(b.currReading)}`) + kv('Used', `${fmtNum(b.kwh)} kWh`) + kv('Rate', `${peso(b.rate)}/kWh`)
+      + (b.other ? kv('Other', peso(b.other) + (b.otherNote ? ` <span class="muted">(${esc(b.otherNote)})</span>` : '')) : '')
+      + (b.persons > 1 ? kv('Per person', '≈ ' + peso(b.amount / b.persons)) : '');
+  return `<div class="bill">
+    <div class="bill-top"><div>${label ? `<div class="btitle">${esc(label)}</div>` : ''}<div class="lbl">${ic('cal', 13)} ${periodLabel(b)}</div></div>
+      <div style="text-align:right"><div class="amt">${peso(b.amount)}</div>${statusChip(b)}</div></div>
+    <div class="kvs">${kvs}</div>
+    ${b.paid && b.paidDate ? `<div class="lbl" style="margin-top:10px">${ic('check', 13)} Paid on ${fmtDate(b.paidDate)}</div>` : ''}
+    <div class="bill-actions">
+      <button class="btn sm ${b.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${b.id}">${b.paid ? 'Mark unpaid' : ic('check', 15) + ' Mark paid'}</button>
+      <button class="btn ghost sm" data-act="sendBill" data-id="${b.id}">${ic('send', 15)} Send</button>
+      ${sh ? `<button class="btn ghost sm" data-act="openBuilding" data-id="${b.buildingId}">${ic('building', 15)} Building bill</button>`
+           : `<button class="btn ghost sm" data-act="editBill" data-id="${b.id}">${ic('edit', 15)} Edit</button>
+              <button class="btn ghost sm" style="color:var(--bad)" data-act="delBill" data-id="${b.id}">${ic('trash', 15)} Delete</button>`}
+    </div></div>`;
+}
+
+function renderRoom(data) {
+  const r = data.rooms.find(x => x.id === current.roomId);
+  if (!r) return go({});
+  const b = data.buildings.find(x => x.id === r.buildingId) || {};
+  const shared = b.mode === 'shared';
+  const bills = byDate(data.bills.filter(x => x.roomId === r.id));
+  const due = sum(bills.filter(x => !x.paid)), paid = sum(bills.filter(x => x.paid));
+  setTitle(r.name, b.name);
+  $('#topActions').innerHTML = `<button class="btn ghost sm" data-act="editRoom" data-id="${r.id}">${ic('edit', 15)} Edit</button>`;
+  const last = shared ? null : roomLast(r, data.bills);
+  view.innerHTML = `<div class="tiles">
+      <div class="tile"><div class="ti" style="background:var(--pri-50);color:var(--pri)">${ic('users', 22)}</div><div><div class="lbl">Tenant</div><div style="font-weight:700;font-size:16px">${esc(r.tenant || '—')}</div><div class="lbl">${plural(+r.occupants || 0, 'person')}${r.phone ? ' · ' + esc(r.phone) : ''}</div></div></div>
+      <div class="tile"><div class="ti" style="background:var(--bad-50);color:var(--bad)">${ic('wallet', 22)}</div><div><div class="lbl">Balance</div><div class="tv" style="color:${due > 0 ? 'var(--bad)' : 'var(--ok)'}">${peso(due)}</div></div></div>
+      <div class="tile"><div class="ti" style="background:var(--ok-50);color:var(--ok)">${ic('coins', 22)}</div><div><div class="lbl">Total paid</div><div class="tv">${peso(paid)}</div></div></div>
+    </div>
+    ${shared ? '' : `<div class="card" style="margin-top:16px"><div class="section-title" style="margin:0 0 12px"><h3>Read meter</h3>${last ? dueChip(last.date) : ''}</div>
+      ${readerHTML('room', r.id, last, +r.occupants || 0, false)}
+      <div style="margin-top:10px"><button class="btn ghost sm" data-act="newBill" data-id="${r.id}">${ic('sliders', 15)} Advanced bill (other date, charges)</button></div></div>`}
+    <div class="section-title"><h3>Bill history</h3><span class="chip neutral">${plural(bills.length, 'bill')}</span></div>
+    ${bills.length ? bills.map(x => billCard(x)).join('') : `<div class="card empty"><h3>No bills yet</h3><p class="muted">${shared ? 'Bills appear here when the building bill is saved.' : 'Type the meter reading above to create the first bill.'}</p></div>`}`;
+}
+
+/* ================= SHARED BUILDING BILLS ================= */
+function renderBuilding(data) {
+  const b = data.buildings.find(x => x.id === current.buildingId);
+  if (!b) return go({});
+  const rm = Object.fromEntries(data.rooms.map(r => [r.id, r]));
+  const bbs = byDate(data.bbills.filter(x => x.buildingId === b.id));
+  setTitle(`${b.name} bills`, 'Main meter, divided per person');
+  $('#topActions').innerHTML = `<button class="btn sm" data-act="newBBill" data-id="${b.id}">${ic('plus', 15)} Bill</button>`;
+  if (!bbs.length) { view.innerHTML = `<div class="card empty"><div class="ei">${ic('building', 28)}</div><h3>No building bills yet</h3><p class="muted">Type the main meter reading on the dashboard, or tap + Bill.</p></div>`; return; }
+  view.innerHTML = bbs.map(bb => {
+    const ch = data.bills.filter(x => x.bbillId === bb.id).sort((a, c) => byName(rm[a.roomId] || {}, rm[c.roomId] || {}));
+    const paid = ch.filter(x => x.paid), pct = Math.round(sum(paid) / (sum(ch) || 1) * 100);
+    const kv = (k, v) => `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+    return `<div class="bill">
+      <div class="bill-top"><div><div class="btitle">${monthName(bb.readingDate.slice(0, 7))}</div><div class="lbl">${ic('cal', 13)} ${periodLabel(bb)}</div></div>
+        <div style="text-align:right"><div class="amt">${peso(bb.total)}</div><span class="chip ${paid.length === ch.length ? 'ok' : 'warn'}">${paid.length}/${ch.length} rooms paid</span></div></div>
+      <div class="kvs">${bb.method === 'reading' ? kv('Main meter', `${fmtNum(bb.prevReading)} → ${fmtNum(bb.currReading)}`) + kv('Used', `${fmtNum(bb.kwh)} kWh`) + kv('Rate', `${peso(bb.rate)}/kWh`) : kv('Bill amount', peso(bb.totalInput))}
+        ${bb.other ? kv('Other', peso(bb.other)) : ''}${kv('Persons', bb.totalPersons)}${kv('Per person', peso(bb.perPerson) + (bb.roundUp ? ' <span class="muted">(rounded)</span>' : ''))}</div>
+      <div class="progress light"><i style="width:${pct}%"></i></div>
+      <div class="lbl" style="margin-top:6px">Collected ${peso(sum(paid))} of ${peso(sum(ch))}</div>
+      <div class="rlist">${ch.map(c => `<div class="rline"><div class="avatar" style="width:34px;height:34px;font-size:13px;border-radius:10px">${esc(initials((rm[c.roomId] || {}).name || '?'))}</div>
+        <div class="grow"><b>${esc((rm[c.roomId] || {}).name || 'Deleted room')}</b><div class="lbl">${plural(c.persons, 'person')} × ${peso(c.perPerson)}</div></div>
+        <b>${peso(c.amount)}</b><button class="btn sm ${c.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${c.id}">${c.paid ? 'Paid ✓' : 'Mark paid'}</button></div>`).join('')}</div>
+      <div class="bill-actions"><button class="btn ghost sm" data-act="sendBBill" data-id="${bb.id}">${ic('send', 15)} Send summary</button>
+        <button class="btn ghost sm" data-act="editBBill" data-id="${bb.id}">${ic('edit', 15)} Edit</button>
+        <button class="btn ghost sm" style="color:var(--bad)" data-act="delBBill" data-id="${bb.id}">${ic('trash', 15)} Delete</button></div></div>`;
+  }).join('');
+}
+
+/* ================= UNPAID ================= */
+function renderUnpaid(data) {
+  setTitle('Unpaid bills', 'Everyone who still owes');
+  const rm = Object.fromEntries(data.rooms.map(r => [r.id, r])), bm = Object.fromEntries(data.buildings.map(b => [b.id, b]));
+  const un = byDate(data.bills.filter(b => !b.paid));
+  view.innerHTML = `<div class="tiles"><div class="tile"><div class="ti" style="background:var(--bad-50);color:var(--bad)">${ic('wallet', 22)}</div>
+      <div><div class="lbl">Total unpaid · ${plural(un.length, 'bill')}</div><div class="tv" style="color:var(--bad)">${peso(sum(un))}</div></div></div></div>
+    <div style="margin-top:16px">${un.length ? un.map(b => { const r = rm[b.roomId] || {}; return billCard(b, `${(bm[r.buildingId] || {}).name || ''} · ${r.name || 'Deleted room'}${r.tenant ? ' — ' + r.tenant : ''}`); }).join('')
+      : `<div class="card empty"><div class="ei" style="background:var(--ok-50);color:var(--ok)">${ic('check', 30)}</div><h3>All bills are paid</h3><p class="muted">Nice work — nobody owes anything.</p></div>`}</div>`;
+}
+
+/* ================= REPORTS ================= */
+function renderReports(data) {
+  setTitle('Reports', 'Monthly billing & collection');
+  const months = [...new Set(data.bills.map(b => (b.readingDate || '').slice(0, 7)).filter(Boolean))].sort().reverse().slice(0, 12);
+  if (!months.length) { view.innerHTML = `<div class="card empty"><div class="ei">${ic('chart', 28)}</div><h3>No data yet</h3><p class="muted">Reports appear after your first bills.</p></div>`; return; }
+  const rows = months.map(m => {
+    const bs = data.bills.filter(b => (b.readingDate || '').startsWith(m));
+    const kwh = r2(bs.filter(b => b.type === 'room').reduce((s, b) => s + (+b.kwh || 0), 0) + data.bbills.filter(x => (x.readingDate || '').startsWith(m)).reduce((s, x) => s + (+x.kwh || 0), 0));
+    return { m, kwh, billed: sum(bs), coll: sum(bs.filter(b => b.paid)) };
+  });
+  const max = Math.max(...rows.map(r => r.billed), 1);
+  const tb = rows.reduce((s, r) => s + r.billed, 0), tc = rows.reduce((s, r) => s + r.coll, 0);
+  const perB = data.buildings.map(b => { const bs = data.bills.filter(x => (data.rooms.find(r => r.id === x.roomId) || {}).buildingId === b.id);
+    return `<div class="tile"><div class="ti" style="background:var(--pri-50);color:var(--pri)">${ic('building', 22)}</div><div><div class="lbl">${esc(b.name)} · all time</div><div class="tv">${peso(sum(bs))}</div><div class="lbl">${peso(sum(bs.filter(x => !x.paid)))} unpaid</div></div></div>`; }).join('');
+  view.innerHTML = `<div class="tiles">
+      <div class="tile"><div class="ti" style="background:var(--pri-50);color:var(--pri)">${ic('bolt', 22)}</div><div><div class="lbl">Billed (${plural(rows.length, 'month')})</div><div class="tv">${peso(tb)}</div></div></div>
+      <div class="tile"><div class="ti" style="background:var(--ok-50);color:var(--ok)">${ic('coins', 22)}</div><div><div class="lbl">Collected</div><div class="tv">${peso(tc)}</div><div class="lbl">${tb ? Math.round(tc / tb * 100) : 0}% collection rate</div></div></div>
+      ${perB}</div>
+    <div class="card" style="margin-top:16px;overflow-x:auto"><table>
+      <thead><tr><th>Month</th><th class="n">kWh</th><th class="n">Billed</th><th class="n">Collected</th><th class="n">Unpaid</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td><b>${monthName(r.m)}</b><div class="barw"><i style="width:${Math.round(r.billed / max * 100)}%"></i></div></td>
+        <td class="n">${fmtNum(r.kwh)}</td><td class="n">${peso(r.billed)}</td><td class="n" style="color:var(--ok)">${peso(r.coll)}</td>
+        <td class="n" style="color:${r.billed - r.coll > 0 ? 'var(--bad)' : 'var(--mute)'}">${peso(r2(r.billed - r.coll))}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ================= SETTINGS ================= */
+function renderSettings() {
+  setTitle('Settings');
+  view.innerHTML = `<div class="card"><div class="section-title" style="margin-top:0"><h3>Billing</h3></div>
+    <label class="f">Boarding house name (shown on bills)</label><input id="sName" value="${esc(SET.name)}">
+    <div class="two"><div><label class="f">Rate per kWh (₱)</label><input id="sRate" type="number" inputmode="decimal" step="0.01" value="${esc(SET.rate)}"></div>
+      <div><label class="f">Billing cycle (days)</label><input id="sCycle" type="number" inputmode="numeric" step="1" min="1" value="${esc(SET.cycle)}"></div></div>
+    <label class="opt"><input type="checkbox" id="sRound" ${SET.roundUp ? 'checked' : ''}>Round each person's share up to the next peso (shared building)</label>
+    <div class="m-actions"><button class="btn" data-act="saveSettings">${ic('check', 16)} Save settings</button></div></div>
+  <div class="card" style="margin-top:16px"><div class="section-title" style="margin-top:0"><h3>Backup & restore</h3></div>
+    <p class="muted" style="margin:0 0 12px;line-height:1.5">Your records are stored only on this iPad. Download a backup regularly and keep it in Files or Google Drive.</p>
+    <div class="bill-actions"><button class="btn" data-act="exportJSON">${ic('download', 16)} Download backup</button>
+      <button class="btn ghost" data-act="copyBackup">${ic('copy', 16)} Copy / share backup</button>
+      <button class="btn ghost" data-act="importJSON">${ic('upload', 16)} Restore backup</button>
+      <button class="btn ghost" data-act="exportCSV">${ic('chart', 16)} Export to Excel (CSV)</button></div></div>
+  <div class="card" style="margin-top:16px"><div class="section-title" style="margin-top:0"><h3>Danger zone</h3></div>
+    <button class="btn danger" data-act="wipe">${ic('trash', 16)} Delete all data</button></div>`;
+}
+
+/* ================= QUICK READING (auto compute + auto save) ================= */
+function updatePreview(i) {
+  const r = i.closest('.reader'), out = r.querySelector('.rprev'), v = num(i.value);
+  const last = r.dataset.last === '' ? null : Number(r.dataset.last), ppl = Number(r.dataset.ppl || 0);
+  out.className = 'rprev';
+  if (v == null) { out.innerHTML = last == null ? 'Saved as the starting point for billing' : `${peso(SET.rate)} per kWh · computes and saves automatically`; return; }
+  if (last == null) { out.innerHTML = `Starting reading: <b>${fmtNum(v)} kWh</b> — press Save or return`; return; }
+  if (v < last) { out.className = 'rprev e'; out.textContent = `Lower than the last reading (${fmtNum(last)} kWh)`; return; }
+  const kwh = r2(v - last), amt = r2(kwh * SET.rate);
+  let s = `<b>${fmtNum(kwh)} kWh</b> × ${peso(SET.rate)} = <b>${peso(amt)}</b>`;
+  if (r.dataset.kind === 'bld') s += ppl ? ` ÷ ${ppl} = <b>${peso(share(amt, ppl, SET.roundUp))}</b> per person` : ' · no persons set';
+  else if (ppl > 1) s += ` · ≈ ${peso(amt / ppl)} each`;
+  out.innerHTML = s;
+}
+async function doSave(i) {
+  if (i.dataset.saving) return;
+  i.dataset.saving = '1';
+  const r = i.closest('.reader');
+  const ok = r.dataset.kind === 'bld' ? await quickBld(Number(r.dataset.id), i.value) : await quickRoom(Number(r.dataset.id), i.value);
+  if (!ok) i.dataset.saving = '';
+}
+async function quickRoom(id, val) {
+  const v = num(val); if (v == null || v < 0) return false;
+  const room = await DB.get('rooms', id), bills = await DB.billsOfRoom(id), last = roomLast(room, bills);
+  if (!last) {
+    room.startReading = v; room.startDate = today(); await DB.put('rooms', room);
+    toast(`${room.name}: starting reading ${fmtNum(v)} kWh saved`, async () => { room.startReading = null; room.startDate = null; await DB.put('rooms', room); render(); });
+    render(); return true;
+  }
+  if (v < last.reading) { toast(`Not saved — lower than last reading (${fmtNum(last.reading)} kWh)`); return false; }
+  if (v === last.reading) { toast('Not saved — same as the last reading'); return false; }
+  const rd = today(), kwh = r2(v - last.reading), amount = r2(kwh * SET.rate);
+  const bid = await DB.put('bills', { type: 'room', roomId: id, buildingId: room.buildingId, prevReading: last.reading, currReading: v,
+    prevDate: last.date, readingDate: rd, days: last.date ? daysBetween(last.date, rd) : null, kwh, rate: SET.rate, other: 0, otherNote: '',
+    amount, persons: +room.occupants || 1, period: rd.slice(0, 7), paid: false, paidDate: '', createdAt: new Date().toISOString() });
+  toast(`${room.name}: ${fmtNum(kwh)} kWh = ${peso(amount)} saved`, async () => { await DB.del('bills', bid); render(); });
+  render(); return true;
+}
+async function writeCharges(bbId, bb, rooms) {
+  const old = await DB.chargesOf(bbId);
+  const pm = Object.fromEntries(old.map(x => [x.roomId, x]));
+  for (const x of old) await DB.del('bills', x.id);
+  for (const r of rooms) {
+    const n = +(bb.roomPersons[r.id] || 0); if (!n) continue;
+    const o = pm[r.id];
+    await DB.put('bills', { type: 'share', bbillId: bbId, roomId: r.id, buildingId: bb.buildingId, period: bb.period,
+      readingDate: bb.readingDate, prevDate: bb.prevDate, days: bb.days, persons: n, totalPersons: bb.totalPersons,
+      perPerson: bb.perPerson, buildingTotal: bb.total, amount: r2(bb.perPerson * n), paid: o ? o.paid : false, paidDate: o ? o.paidDate : '' });
+  }
+}
+async function quickBld(id, val) {
+  const v = num(val); if (v == null || v < 0) return false;
+  const b = await DB.get('buildings', id), bbs = await DB.bbillsOf(id), last = bldLast(b, bbs);
+  if (!last) {
+    b.startReading = v; b.startDate = today(); await DB.put('buildings', b);
+    toast(`${b.name}: starting reading ${fmtNum(v)} kWh saved`, async () => { b.startReading = null; b.startDate = null; await DB.put('buildings', b); render(); });
+    render(); return true;
+  }
+  if (v < last.reading) { toast(`Not saved — lower than last reading (${fmtNum(last.reading)} kWh)`); return false; }
+  if (v === last.reading) { toast('Not saved — same as the last reading'); return false; }
+  const rooms = (await DB.all('rooms')).filter(r => r.buildingId === id);
+  const rp = {}; let ppl = 0;
+  rooms.forEach(r => { const n = +r.occupants || 0; rp[r.id] = n; ppl += n; });
+  if (!ppl) { toast('Not saved — set the number of persons on the rooms first'); return false; }
+  const rd = today(), kwh = r2(v - last.reading), total = r2(kwh * SET.rate);
+  const bb = { buildingId: id, method: 'reading', prevReading: last.reading, currReading: v, prevDate: last.date, readingDate: rd,
+    days: last.date ? daysBetween(last.date, rd) : null, kwh, rate: SET.rate, totalInput: null, other: 0, otherNote: '',
+    total, totalPersons: ppl, perPerson: share(total, ppl, SET.roundUp), roundUp: !!SET.roundUp, roomPersons: rp,
+    period: rd.slice(0, 7), createdAt: new Date().toISOString() };
+  const bbId = await DB.put('bbills', bb);
+  await writeCharges(bbId, bb, rooms);
+  toast(`${b.name}: ${peso(total)} saved · ${peso(bb.perPerson)} per person`, async () => {
+    for (const x of await DB.chargesOf(bbId)) await DB.del('bills', x.id); await DB.del('bbills', bbId); render(); });
+  render(); return true;
+}
+view.addEventListener('input', e => { const i = e.target.closest('.rin'); if (i) updatePreview(i); });
+view.addEventListener('change', e => { const i = e.target.closest('.rin'); if (i && i.value !== '') doSave(i); });
+view.addEventListener('keydown', e => { const i = e.target.closest('.rin'); if (i && e.key === 'Enter') { e.preventDefault(); if (i.value !== '') doSave(i); } });
+
+/* ================= FORMS: building & room ================= */
+async function buildingForm(id) {
+  const b = id ? await DB.get('buildings', id) : { name: '', mode: 'shared', startReading: null, startDate: null, notes: '' };
+  openModal(id ? 'Edit building' : 'Add building', `
+    <label class="f">Building name *</label><input id="gName" value="${esc(b.name)}" placeholder="e.g. Building 1">
+    <label class="f">How is electricity billed?</label>
+    <label class="opt"><input type="radio" name="gMode" value="shared" ${b.mode === 'shared' ? 'checked' : ''}><div><b>One main meter</b><div class="lbl">Total bill divided by number of persons</div></div></label>
+    <label class="opt"><input type="radio" name="gMode" value="submeter" ${b.mode === 'submeter' ? 'checked' : ''}><div><b>Each room has its own meter</b><div class="lbl">Each room billed from its own reading</div></div></label>
+    <div id="gStart" class="two"><div><label class="f">Main meter starting reading</label><input id="gInit" type="number" inputmode="decimal" step="0.01" value="${esc(b.startReading ?? '')}" placeholder="optional"></div>
+      <div><label class="f">Date of that reading</label><input id="gDate" type="date" value="${esc(b.startDate || today())}"></div></div>
+    <label class="f">Notes</label><textarea id="gNotes" rows="2">${esc(b.notes)}</textarea>
+    <div id="gErr" class="err"></div>
+    <div class="m-actions"><button class="btn" id="gSave">${ic('check', 16)} Save</button>
+      ${id ? `<button class="btn ghost" style="color:var(--bad)" id="gDel">${ic('trash', 16)} Delete building</button>` : ''}</div>`);
+  const mode = () => document.querySelector('input[name=gMode]:checked').value;
+  const sync = () => $('#gStart').classList.toggle('hidden', mode() !== 'shared');
+  $$('input[name=gMode]').forEach(i => i.onchange = sync); sync();
+  $('#gSave').onclick = async () => {
+    const name = $('#gName').value.trim();
+    if (!name) { $('#gErr').textContent = 'Building name is required.'; return; }
+    const sr = num($('#gInit').value);
+    await DB.put('buildings', { ...b, name, mode: mode(), startReading: sr, startDate: sr == null ? null : ($('#gDate').value || today()), notes: $('#gNotes').value.trim() });
+    closeModal(); toast('Building saved'); render();
+  };
+  if (id) $('#gDel').onclick = async () => {
+    const rooms = (await DB.all('rooms')).filter(r => r.buildingId === id);
+    if (!confirm(`Delete ${b.name}, its ${rooms.length} room(s) and ALL their bills? This cannot be undone.`)) return;
+    for (const r of rooms) { for (const x of await DB.billsOfRoom(r.id)) await DB.del('bills', x.id); await DB.del('rooms', r.id); }
+    for (const bb of await DB.bbillsOf(id)) await DB.del('bbills', bb.id);
+    await DB.del('buildings', id);
+    closeModal(); toast('Building deleted'); go({});
+  };
+}
+
+async function roomForm(id, buildingId) {
+  const buildings = (await DB.all('buildings')).sort(byName);
+  if (!buildings.length) return toast('Add a building first');
+  const r = id ? await DB.get('rooms', id) : { buildingId: buildingId || buildings[0].id, name: '', tenant: '', phone: '', occupants: 1, startReading: null, startDate: null, notes: '' };
+  openModal(id ? 'Edit room' : 'Add room', `
+    <div class="two"><div><label class="f">Building</label><select id="fBld">${buildings.map(b => `<option value="${b.id}" ${b.id === r.buildingId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
+      <div><label class="f">Room name / number *</label><input id="fName" value="${esc(r.name)}" placeholder="e.g. Room 1"></div></div>
+    <div class="two"><div><label class="f">Persons staying</label><input id="fOcc" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.occupants)}"></div>
+      <div><label class="f">Contact number</label><input id="fPhone" type="tel" value="${esc(r.phone)}"></div></div>
+    <label class="f">Tenant name(s)</label><input id="fTenant" value="${esc(r.tenant)}" placeholder="e.g. Juan, Pedro, Maria">
+    <div id="fStart" class="two"><div><label class="f">Room meter starting reading</label><input id="fInit" type="number" inputmode="decimal" step="0.01" value="${esc(r.startReading ?? '')}" placeholder="optional"></div>
+      <div><label class="f">Date of that reading</label><input id="fDate" type="date" value="${esc(r.startDate || today())}"></div></div>
+    <label class="f">Notes</label><textarea id="fNotes" rows="2">${esc(r.notes)}</textarea>
+    <div id="fErr" class="err"></div>
+    <div class="m-actions"><button class="btn" id="fSave">${ic('check', 16)} Save</button>
+      ${id ? `<button class="btn ghost" style="color:var(--bad)" id="fDel">${ic('trash', 16)} Delete room</button>` : ''}</div>`);
+  const sync = () => { const b = buildings.find(x => x.id === Number($('#fBld').value)); $('#fStart').classList.toggle('hidden', !b || b.mode === 'shared'); };
+  $('#fBld').onchange = sync; sync();
+  $('#fSave').onclick = async () => {
+    const name = $('#fName').value.trim(), occ = num($('#fOcc').value);
+    if (!name) { $('#fErr').textContent = 'Room name is required.'; return; }
+    if (occ == null || occ < 0 || !Number.isInteger(occ)) { $('#fErr').textContent = 'Persons must be a whole number, 0 or more.'; return; }
+    const sr = num($('#fInit').value);
+    await DB.put('rooms', { ...r, buildingId: Number($('#fBld').value), name, occupants: occ, tenant: $('#fTenant').value.trim(),
+      phone: $('#fPhone').value.trim(), startReading: sr, startDate: sr == null ? null : ($('#fDate').value || today()), notes: $('#fNotes').value.trim() });
+    closeModal(); toast('Room saved'); render();
+  };
+  if (id) $('#fDel').onclick = async () => {
+    const bills = await DB.billsOfRoom(id);
+    if (!confirm(`Delete ${r.name} and its ${bills.length} bill(s)? This cannot be undone.`)) return;
+    for (const b of bills) await DB.del('bills', b.id);
+    await DB.del('rooms', id);
+    closeModal(); toast('Room deleted'); go({});
+  };
+}
+
+/* ================= FORM: advanced own-meter bill ================= */
+async function billForm(roomId, billId) {
+  const room = await DB.get('rooms', roomId);
+  const all = await DB.billsOfRoom(roomId);
+  let b;
+  if (billId) b = await DB.get('bills', billId);
+  else {
+    const last = roomLast(room, all);
+    b = { type: 'room', roomId, buildingId: room.buildingId, prevDate: last ? last.date : '', readingDate: today(),
+          prevReading: last ? last.reading : '', currReading: '', rate: SET.rate, other: 0, otherNote: '', persons: +room.occupants || 1, paid: false, paidDate: '' };
+  }
+  openModal(`${billId ? 'Edit bill' : 'New bill'} · ${esc(room.name)}`, `
+    <div class="two"><div><label class="f">Previous reading date</label><input id="bPD" type="date" value="${esc(b.prevDate || '')}"></div>
+      <div><label class="f">Present reading date</label><input id="bD" type="date" value="${esc(b.readingDate)}"></div></div>
+    <div class="two"><div><label class="f">Previous reading (kWh)</label><input id="bPrev" type="number" inputmode="decimal" step="0.01" value="${esc(b.prevReading)}"></div>
+      <div><label class="f">Present reading (kWh)</label><input id="bCurr" type="number" inputmode="decimal" step="0.01" value="${esc(b.currReading)}"></div></div>
+    <div class="two"><div><label class="f">Rate per kWh (₱)</label><input id="bRate" type="number" inputmode="decimal" step="0.01" value="${esc(b.rate)}"></div>
+      <div><label class="f">Persons in room</label><input id="bPersons" type="number" inputmode="numeric" min="1" step="1" value="${esc(b.persons || 1)}"></div></div>
+    <div class="two"><div><label class="f">Other charges (₱)</label><input id="bOther" type="number" inputmode="decimal" step="0.01" value="${esc(b.other || 0)}"></div>
+      <div><label class="f">Other charges note</label><input id="bNote" value="${esc(b.otherNote || '')}" placeholder="e.g. previous balance"></div></div>
+    <div class="calc" id="bCalc"></div><div id="bErr" class="err"></div>
+    <div class="m-actions"><button class="btn" id="bSave">${ic('check', 16)} Save bill</button></div>`);
+  const calc = () => {
+    const pr = num($('#bPrev').value), c = num($('#bCurr').value), rt = num($('#bRate').value) || 0, o = num($('#bOther').value) || 0;
+    const ps = Math.max(1, parseInt($('#bPersons').value) || 1), pd = $('#bPD').value, d = $('#bD').value;
+    const days = pd && d ? daysBetween(pd, d) : null;
+    if (pr == null || c == null) { $('#bCalc').textContent = 'Enter the previous and present readings.'; return null; }
+    const kwh = r2(c - pr), amt = r2(kwh * rt + o);
+    $('#bCalc').innerHTML = `${days != null ? plural(days, 'day') + ' · ' : ''}<b>${fmtNum(kwh)} kWh</b> × ${peso(rt)}${o ? ` + ${peso(o)}` : ''} = <b style="font-size:18px">${peso(amt)}</b>${ps > 1 ? `<br>≈ ${peso(amt / ps)} each for ${plural(ps, 'person')}` : ''}`;
+    return { pr, c, rt, o, kwh, amt, ps, pd, d, days };
+  };
+  $$('.modal input').forEach(i => i.addEventListener('input', calc)); calc();
+  $('#bSave').onclick = async () => {
+    const v = calc(), err = $('#bErr');
+    if (!v) { err.textContent = 'Enter both readings.'; return; }
+    if (!v.d) { err.textContent = 'Choose the present reading date.'; return; }
+    if (v.c < v.pr) { err.textContent = 'Present reading cannot be lower than the previous reading.'; return; }
+    if (v.days != null && v.days < 0) { err.textContent = 'Present reading date must be after the previous date.'; return; }
+    const obj = { ...b, prevDate: v.pd || null, readingDate: v.d, days: v.days, prevReading: v.pr, currReading: v.c, rate: v.rt,
+                  other: v.o, otherNote: $('#bNote').value.trim(), kwh: v.kwh, amount: v.amt, persons: v.ps, period: v.d.slice(0, 7) };
+    if (!billId) obj.createdAt = new Date().toISOString();
+    await DB.put('bills', obj);
+    closeModal(); toast(`Bill saved · ${peso(v.amt)}`); render();
+  };
+}
+
+/* ================= FORM: advanced shared building bill ================= */
+async function bbillForm(bid, bbId) {
+  const bld = await DB.get('buildings', bid);
+  const rooms = (await DB.all('rooms')).filter(r => r.buildingId === bid).sort(byName);
+  if (!rooms.length) return toast('Add rooms to this building first');
+  const bbs = await DB.bbillsOf(bid);
+  let bb;
+  if (bbId) bb = await DB.get('bbills', bbId);
+  else {
+    const last = bldLast(bld, bbs);
+    bb = { buildingId: bid, method: 'reading', prevDate: last ? last.date : '', readingDate: today(), prevReading: last ? last.reading : '',
+           currReading: '', rate: SET.rate, totalInput: '', other: 0, otherNote: '', roundUp: !!SET.roundUp,
+           roomPersons: Object.fromEntries(rooms.map(r => [r.id, +r.occupants || 0])) };
+  }
+  let method = bb.method || 'reading';
+  openModal(`${bbId ? 'Edit' : 'New'} building bill · ${esc(bld.name)}`, `
+    <div class="two"><div><label class="f">Previous reading date</label><input id="kPD" type="date" value="${esc(bb.prevDate || '')}"></div>
+      <div><label class="f">Present reading date</label><input id="kD" type="date" value="${esc(bb.readingDate)}"></div></div>
+    <label class="f">Total bill from</label>
+    <div class="seg"><button id="mRead">Main meter reading</button><button id="mAmt">Typed bill amount</button></div>
+    <div id="readWrap"><div class="two"><div><label class="f">Previous reading (kWh)</label><input id="kPrev" type="number" inputmode="decimal" step="0.01" value="${esc(bb.prevReading ?? '')}"></div>
+      <div><label class="f">Present reading (kWh)</label><input id="kCurr" type="number" inputmode="decimal" step="0.01" value="${esc(bb.currReading ?? '')}"></div></div>
+      <label class="f">Rate per kWh (₱)</label><input id="kRate" type="number" inputmode="decimal" step="0.01" value="${esc(bb.rate)}"></div>
+    <div id="amtWrap"><label class="f">Total from the electric bill (₱)</label><input id="kTotal" type="number" inputmode="decimal" step="0.01" value="${esc(bb.totalInput ?? '')}" placeholder="e.g. 5230.50"></div>
+    <div class="two"><div><label class="f">Other charges (₱)</label><input id="kOther" type="number" inputmode="decimal" step="0.01" value="${esc(bb.other || 0)}"></div>
+      <div><label class="f">Other charges note</label><input id="kNote" value="${esc(bb.otherNote || '')}"></div></div>
+    <label class="f">Persons staying (0 = vacant)</label>
+    <div class="prow lbl" style="font-weight:700"><span>Room</span><span style="text-align:center">Persons</span><span style="text-align:right">Pays</span></div>
+    ${rooms.map(r => `<div class="prow"><span><b>${esc(r.name)}</b></span>
+      <input type="number" inputmode="numeric" min="0" step="1" data-room="${r.id}" value="${esc(bb.roomPersons?.[r.id] ?? r.occupants ?? 0)}">
+      <span class="amt" id="pay${r.id}">—</span></div>`).join('')}
+    <label class="opt"><input type="checkbox" id="kRound" ${bb.roundUp ? 'checked' : ''}>Round each person's share up to the next peso</label>
+    <div class="calc" id="kCalc"></div><div id="kErr" class="err"></div>
+    <div class="m-actions"><button class="btn" id="kSave">${ic('check', 16)} Save building bill</button></div>`);
+  const calc = () => {
+    const other = num($('#kOther').value) || 0, rate = num($('#kRate').value) || 0, pd = $('#kPD').value, d = $('#kD').value;
+    let base = null, kwh = null, pr = null, c = null, totalInput = null, line = '';
+    if (method === 'reading') {
+      pr = num($('#kPrev').value); c = num($('#kCurr').value);
+      if (pr != null && c != null) { kwh = r2(c - pr); base = r2(kwh * rate); line = `<b>${fmtNum(kwh)} kWh</b> × ${peso(rate)} = ${peso(base)}`; }
+    } else { totalInput = num($('#kTotal').value); if (totalInput != null) { base = totalInput; line = `Bill amount ${peso(base)}`; } }
+    const rp = {}; let ppl = 0;
+    $$('[data-room]').forEach(i => { const n = Math.max(0, parseInt(i.value) || 0); rp[i.dataset.room] = n; ppl += n; });
+    const roundUp = $('#kRound').checked, days = pd && d ? daysBetween(pd, d) : null;
+    if (base == null) { $('#kCalc').textContent = method === 'reading' ? 'Enter the previous and present main meter readings.' : 'Enter the total from the electric bill.'; $$('[id^=pay]').forEach(e => e.textContent = '—'); return null; }
+    const total = r2(base + other), pp = share(total, ppl, roundUp);
+    let collect = 0;
+    for (const [rid, n] of Object.entries(rp)) { const a = r2(pp * n); collect += a; $('#pay' + rid).textContent = n ? peso(a) : 'Vacant'; }
+    collect = r2(collect);
+    $('#kCalc').innerHTML = `${days != null ? plural(days, 'day') + ' · ' : ''}${line}${other ? ` + other ${peso(other)}` : ''}<br>
+      Total <b style="font-size:18px">${peso(total)}</b> ÷ ${plural(ppl, 'person')} = <b>${peso(pp)} per person</b>
+      ${ppl && collect !== total ? `<br><span style="color:var(--mute)">To collect: ${peso(collect)} (${collect > total ? '+' : '−'}${peso(Math.abs(collect - total))} rounding)</span>` : ''}`;
+    return { other, kwh, pr, c, rate, totalInput, total, rp, ppl, pp, roundUp, pd, d, days };
+  };
+  const setMethod = m => { method = m; $('#readWrap').classList.toggle('hidden', m !== 'reading'); $('#amtWrap').classList.toggle('hidden', m !== 'amount');
+    $('#mRead').classList.toggle('on', m === 'reading'); $('#mAmt').classList.toggle('on', m === 'amount'); calc(); };
+  $('#mRead').onclick = () => setMethod('reading'); $('#mAmt').onclick = () => setMethod('amount');
+  $$('.modal input').forEach(i => i.addEventListener('input', calc)); $('#kRound').onchange = calc;
+  setMethod(method);
+  $('#kSave').onclick = async () => {
+    const v = calc(), err = $('#kErr');
+    if (!v) { err.textContent = method === 'reading' ? 'Enter both main meter readings.' : 'Enter the bill amount.'; return; }
+    if (!v.d) { err.textContent = 'Choose the present reading date.'; return; }
+    if (method === 'reading' && v.c < v.pr) { err.textContent = 'Present reading cannot be lower than the previous reading.'; return; }
+    if (v.days != null && v.days < 0) { err.textContent = 'Present reading date must be after the previous date.'; return; }
+    if (v.total <= 0) { err.textContent = 'The total bill must be more than ₱0.'; return; }
+    if (!v.ppl) { err.textContent = 'At least 1 person must be staying.'; return; }
+    const obj = { ...bb, method, prevDate: v.pd || null, readingDate: v.d, days: v.days,
+      prevReading: method === 'reading' ? v.pr : bb.prevReading, currReading: method === 'reading' ? v.c : bb.currReading,
+      kwh: v.kwh, rate: v.rate, totalInput: v.totalInput, other: v.other, otherNote: $('#kNote').value.trim(),
+      total: v.total, totalPersons: v.ppl, perPerson: v.pp, roundUp: v.roundUp, roomPersons: v.rp, period: v.d.slice(0, 7) };
+    if (!bbId) obj.createdAt = new Date().toISOString();
+    const id = await DB.put('bbills', obj);
+    await writeCharges(id, obj, rooms);
+    closeModal(); toast(`Building bill saved · ${peso(v.total)}`); render();
+  };
+}
+
+/* ================= SEND / SHARE ================= */
+function showText(title, text) {
+  openModal(esc(title), `<textarea id="tOut" rows="16" readonly style="margin-top:12px;font-size:14px;line-height:1.5">${esc(text)}</textarea>
+    <div class="m-actions"><button class="btn" id="tCopy">${ic('copy', 16)} Copy</button>
+    ${navigator.share ? `<button class="btn ghost" id="tShare">${ic('send', 16)} Share</button>` : ''}</div>`);
+  $('#tCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) { const t = $('#tOut'); t.removeAttribute('readonly'); t.select(); t.setSelectionRange(0, 9999999); document.execCommand('copy'); t.setAttribute('readonly', ''); }
+    toast('Copied');
+  };
+  const s = $('#tShare'); if (s) s.onclick = () => navigator.share({ text }).catch(() => {});
+}
+const stat = b => b.paid ? 'PAID' + (b.paidDate ? ' (' + fmtDate(b.paidDate) + ')' : '') : 'UNPAID';
+const periodText = x => x.prevDate ? `${fmtDate(x.prevDate)} – ${fmtDate(x.readingDate)} (${plural(x.days, 'day')})` : fmtDate(x.readingDate);
+function bbLines(bb) {
+  return [bb.method === 'reading' ? `Main meter: ${fmtNum(bb.prevReading)} → ${fmtNum(bb.currReading)} = ${fmtNum(bb.kwh)} kWh × ${peso(bb.rate)}` : `Electric bill amount: ${peso(bb.totalInput)}`,
+    bb.other ? `Other charges: ${peso(bb.other)}${bb.otherNote ? ' (' + bb.otherNote + ')' : ''}` : null,
+    `Total building bill: ${peso(bb.total)}`, `Divided by ${plural(bb.totalPersons, 'person')} = ${peso(bb.perPerson)} each`];
+}
+async function sendBill(id) {
+  const b = await DB.get('bills', id), r = (await DB.get('rooms', b.roomId)) || {}, bl = (await DB.get('buildings', r.buildingId)) || {};
+  let mid;
+  if (b.type === 'share') { const bb = (await DB.get('bbills', b.bbillId)) || {}; mid = [...bbLines(bb), '', `Persons in your room: ${b.persons}`, `${b.persons} × ${peso(b.perPerson)}`]; }
+  else mid = [`Previous reading: ${fmtNum(b.prevReading)} kWh`, `Present reading: ${fmtNum(b.currReading)} kWh`, `Consumption: ${fmtNum(b.kwh)} kWh × ${peso(b.rate)}`,
+    b.other ? `Other charges: ${peso(b.other)}${b.otherNote ? ' (' + b.otherNote + ')' : ''}` : null, b.persons > 1 ? `(≈ ${peso(b.amount / b.persons)} each for ${plural(b.persons, 'person')})` : null];
+  const lines = ['⚡ ELECTRIC BILL', `${SET.name} — ${bl.name || ''}`, '', `Room: ${r.name || ''}`, r.tenant ? `Tenant: ${r.tenant}` : null,
+    `Billing period: ${periodText(b)}`, '', ...mid, '', `TOTAL DUE: ${peso(b.amount)}`, `Status: ${stat(b)}`, '', 'Salamat po! 🙏'].filter(x => x !== null);
+  showText('Send bill to tenant', lines.join('\n'));
+}
+async function sendBBill(id) {
+  const bb = await DB.get('bbills', id), bl = (await DB.get('buildings', bb.buildingId)) || {};
+  const rooms = Object.fromEntries((await DB.all('rooms')).map(r => [r.id, r]));
+  const ch = (await DB.chargesOf(id)).sort((a, b) => byName(rooms[a.roomId] || {}, rooms[b.roomId] || {}));
+  const lines = [`⚡ ELECTRIC BILL — ${bl.name || ''}`, SET.name, `Billing period: ${periodText(bb)}`, '', ...bbLines(bb).filter(x => x !== null), '',
+    ...ch.map(c => `${(rooms[c.roomId] || {}).name || 'Room'} (${plural(c.persons, 'person')}): ${peso(c.amount)} — ${c.paid ? 'PAID ✅' : 'UNPAID'}`), '', 'Salamat po! 🙏'];
+  showText('Building bill summary', lines.join('\n'));
+}
+
+/* ================= BACKUP ================= */
+async function backupData() {
+  const { buildings, rooms, bills, bbills } = await loadAll();
+  return JSON.stringify({ app: 'ebill', version: 3, exportedAt: new Date().toISOString(), settings: SET, buildings, rooms, bills, bbills }, null, 1);
+}
+async function exportCSV() {
+  const { buildings, rooms, bills } = await loadAll();
+  const rm = Object.fromEntries(rooms.map(r => [r.id, r])), bm = Object.fromEntries(buildings.map(b => [b.id, b]));
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = [['Building', 'Room', 'Tenant', 'Type', 'From', 'To', 'Days', 'Previous', 'Present', 'kWh', 'Rate', 'Other',
+    'Building total', 'Total persons', 'Per person', 'Persons in room', 'Amount', 'Status', 'Paid date']];
+  byDate(bills).forEach(b => { const r = rm[b.roomId] || {}, s = b.type === 'share';
+    rows.push([(bm[r.buildingId] || {}).name, r.name, r.tenant, s ? 'Shared meter' : 'Own meter', b.prevDate, b.readingDate, b.days,
+      s ? '' : b.prevReading, s ? '' : b.currReading, s ? '' : b.kwh, s ? '' : b.rate, s ? '' : b.other,
+      s ? b.buildingTotal : '', s ? b.totalPersons : '', s ? b.perPerson : '', b.persons, b.amount, b.paid ? 'Paid' : 'Unpaid', b.paidDate]); });
+  download(`electric-bills-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+}
+function importForm() {
+  openModal('Restore backup', `<p class="err" style="margin-top:8px">This replaces ALL current data.</p>
+    <label class="f">Choose backup file</label><input type="file" id="iFile" accept=".json,application/json,text/plain">
+    <label class="f">…or paste backup text</label><textarea id="iText" rows="6"></textarea><div id="iErr" class="err"></div>
+    <div class="m-actions"><button class="btn" id="iGo">${ic('upload', 16)} Restore</button></div>`);
+  $('#iFile').onchange = async e => { const f = e.target.files[0]; if (f) $('#iText').value = await f.text(); };
+  $('#iGo').onclick = async () => {
+    let d;
+    try { d = JSON.parse($('#iText').value); } catch (e) { $('#iErr').textContent = 'That is not valid backup data.'; return; }
+    if (!d || d.app !== 'ebill' || !Array.isArray(d.rooms) || !Array.isArray(d.bills)) { $('#iErr').textContent = 'This does not look like a backup from this app.'; return; }
+    if (!confirm(`Restore ${d.rooms.length} rooms and ${d.bills.length} bills? Current data will be replaced.`)) return;
+    for (const s of ['rooms', 'bills', 'settings', 'buildings', 'bbills']) await DB.clear(s);
+    for (const x of d.buildings || []) await DB.put('buildings', x);
+    for (const x of d.rooms) await DB.put('rooms', x);
+    for (const x of d.bbills || []) await DB.put('bbills', x);
+    for (const x of d.bills) await DB.put('bills', x);
+    SET = { ...DEFAULTS };
+    for (const [k, v] of Object.entries(d.settings || {})) await saveSetting(k, v);
+    await migrate();
+    closeModal(); toast('Backup restored'); go({});
+  };
+}
+
+/* ================= QUICK SETUP ================= */
+async function quickSetup() {
+  const b1 = await DB.put('buildings', { name: 'Building 1', mode: 'shared', startReading: null, startDate: null, notes: 'One main meter, bill divided by persons' });
+  for (let i = 1; i <= 5; i++) await DB.put('rooms', { buildingId: b1, name: 'Room ' + i, tenant: '', phone: '', occupants: 3, startReading: null, startDate: null, notes: '' });
+  const b2 = await DB.put('buildings', { name: 'Building 2', mode: 'submeter', startReading: null, startDate: null, notes: 'Each room has its own meter' });
+  for (let i = 1; i <= 7; i++) await DB.put('rooms', { buildingId: b2, name: 'Room ' + i, tenant: '', phone: '', occupants: i <= 3 ? 4 : 2, startReading: null, startDate: null, notes: '' });
+  toast('Your 2 buildings are ready'); render();
+}
+
+/* ================= BUTTON ACTIONS ================= */
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-act]'); if (!btn || btn.closest('.modal')) return;
+  const id = btn.dataset.id ? Number(btn.dataset.id) : null;
+  switch (btn.dataset.act) {
+    case 'quickSetup': return quickSetup();
+    case 'addBuilding': return buildingForm();
+    case 'editBuilding': return buildingForm(id);
+    case 'openBuilding': return go({ buildingId: id });
+    case 'newBBill': return bbillForm(id);
+    case 'editBBill': { const bb = await DB.get('bbills', id); return bbillForm(bb.buildingId, id); }
+    case 'sendBBill': return sendBBill(id);
+    case 'delBBill':
+      if (!confirm("Delete this building bill and every room's share of it?")) return;
+      for (const x of await DB.chargesOf(id)) await DB.del('bills', x.id);
+      await DB.del('bbills', id); toast('Building bill deleted'); return render();
+    case 'addRoom': return roomForm(null, id);
+    case 'editRoom': return roomForm(id);
+    case 'openRoom': return go({ roomId: id });
+    case 'newBill': return billForm(id);
+    case 'editBill': { const b = await DB.get('bills', id); return billForm(b.roomId, id); }
+    case 'sendBill': return sendBill(id);
+    case 'readSave': { const i = btn.closest('.reader').querySelector('.rin'); if (i.value === '') { i.focus(); return toast('Type the meter reading first'); } return doSave(i); }
+    case 'occ': {
+      const r = await DB.get('rooms', id); r.occupants = Math.max(0, (+r.occupants || 0) + Number(btn.dataset.d));
+      await DB.put('rooms', r); return render();
+    }
+    case 'togglePaid': {
+      const b = await DB.get('bills', id);
+      b.paid = !b.paid; b.paidDate = b.paid ? today() : '';
+      await DB.put('bills', b); toast(b.paid ? `Marked paid · ${peso(b.amount)}` : 'Marked unpaid'); return render();
+    }
+    case 'delBill':
+      if (!confirm('Delete this bill? This cannot be undone.')) return;
+      await DB.del('bills', id); toast('Bill deleted'); return render();
+    case 'saveSettings': {
+      const rate = num($('#sRate').value), cycle = parseInt($('#sCycle').value);
+      if (rate == null || rate < 0) return toast('Enter a valid rate');
+      if (!(cycle > 0)) return toast('Enter a valid billing cycle');
+      await saveSetting('name', $('#sName').value.trim() || DEFAULTS.name);
+      await saveSetting('rate', rate); await saveSetting('cycle', cycle); await saveSetting('roundUp', $('#sRound').checked);
+      toast('Settings saved'); return render();
+    }
+    case 'exportJSON': download(`electric-bill-backup-${today()}.json`, await backupData(), 'application/json'); return toast('Backup downloaded');
+    case 'copyBackup': return showText('Backup — keep this safe', await backupData());
+    case 'importJSON': return importForm();
+    case 'exportCSV': return exportCSV();
+    case 'wipe':
+      if (!confirm('Delete ALL buildings, rooms and bills?')) return;
+      if (!confirm('Are you really sure? Download a backup first.')) return;
+      for (const s of ['rooms', 'bills', 'buildings', 'bbills']) await DB.clear(s);
+      toast('All data deleted'); return go({});
+  }
+});
+
+/* ================= START ================= */
+(async () => {
+  try {
+    db = await openDB();
+    await loadSettings();
+    await migrate();
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+    render();
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  } catch (e) {
+    view.innerHTML = '<div class="card empty"><h3>Could not open the database</h3><p class="muted">' + esc(e && e.message || e) + '</p></div>';
+  }
+})();
+</script>
+</body>
+</html>
