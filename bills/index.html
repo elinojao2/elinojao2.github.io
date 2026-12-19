@@ -178,6 +178,7 @@ td.n,th.n{text-align:right}
 @keyframes up{from{transform:translate(var(--tx,0),16px);opacity:0}to{transform:translate(var(--tx,0),0);opacity:1}}
 .toast{--tx:-50%}
 @keyframes fade{from{opacity:0}to{opacity:1}}
+.pers{display:grid;gap:2px;border-top:1px solid var(--line);padding-top:10px}.prow2{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line)}.prow2 .grow{min-width:0}.pamt{font-size:15px;white-space:nowrap}.pers .btn.sm{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -270,6 +271,9 @@ async function migrate() {
   }
   for (const bb of await DB.all('bbills')) if (bb.roomCount === undefined && bb.roomPersons) {
     Object.assign(bb, roomSplit(bb.total, bb.roomPersons)); await DB.put('bbills', bb);
+    await writeCharges(bb.id, bb, rooms.filter(r => r.buildingId === bb.buildingId));
+  }
+  for (const bb of await DB.all('bbills')) if (bb.roomPersons && (await DB.chargesOf(bb.id)).some(c => c.personNo === undefined)) {
     await writeCharges(bb.id, bb, rooms.filter(r => r.buildingId === bb.buildingId));
   }
   for (const b of bills) if (!b.type || b.prevDate === undefined) {
@@ -428,22 +432,39 @@ function readerHTML(kind, id, last, ppl, dark) {
 function roomCard(r, b, data) {
   const shared = b.mode === 'shared';
   const rb = byDate(data.bills.filter(x => x.roomId === r.id));
-  const lastBill = rb[0], due = sum(rb.filter(x => !x.paid)), occ = +r.occupants || 0;
+  const due = sum(rb.filter(x => !x.paid)), occ = +r.occupants || 0;
+  const latestBB = byDate(data.bbills.filter(x => x.buildingId === b.id))[0];
+  const persons = shared && latestBB ? rb.filter(x => x.bbillId === latestBB.id).sort((x, y) => (x.personNo || 0) - (y.personNo || 0)) : [];
   const last = shared ? null : roomLast(r, data.bills);
+  const lastBill = rb[0];
+  const paidN = persons.filter(p => p.paid).length;
+  const chip = !persons.length ? '' : paidN === persons.length ? `<span class="chip ok">${ic('check', 12)} All paid</span>`
+    : paidN ? `<span class="chip warn">${paidN} of ${persons.length} paid</span>` : '<span class="chip bad">Unpaid</span>';
   return `<div class="rcard">
     <div class="rc-head"><div class="avatar ${shared ? '' : 'sub'}">${esc(initials(r.name))}</div>
-      <div class="grow"><div class="rname">${esc(r.name)}</div><div class="rsub">${esc(r.tenant || 'No tenant name yet')}</div></div>
-      ${statusChip(lastBill)}</div>
+      <div class="grow"><div class="rname">${esc(r.name)}</div><div class="rsub">${esc(r.tenant || 'No tenant names yet')}</div></div>
+      ${shared ? chip : statusChip(lastBill)}</div>
     <div class="rc-meta">
       <div class="stepper"><button data-act="occ" data-id="${r.id}" data-d="-1" aria-label="Less persons">−</button><span>${ic('users', 13)} ${occ}</span><button data-act="occ" data-id="${r.id}" data-d="1" aria-label="More persons">+</button></div>
       ${shared ? '<span class="chip pri">Shares main meter</span>' : (last ? dueChip(last.date) : '<span class="chip warn">Needs starting reading</span>')}
     </div>
-    ${lastBill ? `<div class="rc-amt"><div><div class="lbl">${shared ? 'Each person pays' : 'Latest bill'} · ${fmtShort(lastBill.readingDate)}</div><div class="amt">${lastBill.type === 'share' ? peso(lastBill.perPerson) + ' <span class="lbl" style="font-size:13px">each</span>' : peso(lastBill.amount)}</div>${lastBill.type === 'share' ? `<div class="lbl">${plural(lastBill.persons, 'person')} · room total ${peso(lastBill.amount)}</div>` : ''}</div>
-      ${due > 0 ? `<div class="bal">Balance<br><b>${peso(due)}</b></div>` : '<div class="bal" style="color:var(--ok)">All paid</div>'}</div>` : ''}
-    ${shared ? '' : readerHTML('room', r.id, last, occ, false)}
+    ${shared && persons.length ? `<div class="pers">
+      <div class="lbl">Tap a name when they pay</div>
+      ${persons.map(p => `<div class="prow2">
+        <div class="grow"><b>${esc(p.personName || 'Person')}</b><div class="lbl">${p.paid ? 'Paid' + (p.paidDate ? ' · ' + fmtShort(p.paidDate) : '') : 'Still to pay'}</div></div>
+        <b class="pamt">${peso(p.amount)}</b>
+        <button class="icon-btn" data-act="sendBill" data-id="${p.id}" aria-label="Send">${ic('send', 15)}</button>
+        <button class="btn sm ${p.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${p.id}">${p.paid ? ic('check', 14) + ' Paid' : 'Mark paid'}</button>
+      </div>`).join('')}
+      <div class="lbl" style="margin-top:6px">Room total ${peso(persons[0].roomShare)} · ${plural(persons.length, 'person')}</div>
+    </div>` : ''}
+    ${shared ? (due > 0 ? `<div class="rc-amt"><div><div class="lbl">Still to pay</div><div class="amt" style="color:var(--bad)">${peso(due)}</div></div></div>` : '')
+      : `${lastBill ? `<div class="rc-amt"><div><div class="lbl">Latest bill · ${fmtShort(lastBill.readingDate)}</div><div class="amt">${peso(lastBill.amount)}</div></div>
+          ${due > 0 ? `<div class="bal">Balance<br><b>${peso(due)}</b></div>` : '<div class="bal" style="color:var(--ok)">All paid</div>'}</div>` : ''}
+        ${readerHTML('room', r.id, last, occ, false)}`}
     <div class="rc-foot">
-      ${lastBill && !lastBill.paid ? `<button class="btn ok sm" data-act="togglePaid" data-id="${lastBill.id}">${ic('check', 15)} Mark paid</button>` : ''}
-      ${lastBill ? `<button class="btn ghost sm" data-act="sendBill" data-id="${lastBill.id}">${ic('send', 15)} Send</button>` : ''}
+      ${!shared && lastBill && !lastBill.paid ? `<button class="btn ok sm" data-act="togglePaid" data-id="${lastBill.id}">${ic('check', 15)} Mark paid</button>` : ''}
+      ${!shared && lastBill ? `<button class="btn ghost sm" data-act="sendBill" data-id="${lastBill.id}">${ic('send', 15)} Send</button>` : ''}
       <button class="btn ghost sm" data-act="openRoom" data-id="${r.id}">${ic('list', 15)} History</button>
       <button class="icon-btn" data-act="editRoom" data-id="${r.id}" aria-label="Edit room">${ic('edit', 16)}</button>
     </div></div>`;
@@ -471,9 +492,9 @@ function buildingSection(b, data) {
         <div class="panel">${lb ? `<div class="lbl">${ic('cal', 13)} Latest bill · ${periodLabel(lb)}</div>
             <div class="big" style="margin-top:4px">${peso(lb.total)}</div>
             <div class="lbl" style="margin-top:2px">${peso(lb.roomShare ?? lb.perPerson)} per room${lb.kwh != null ? ' · ' + fmtNum(lb.kwh) + ' kWh' : ''}</div>
-            <div style="margin-top:10px;display:grid;gap:6px;border-top:1px solid rgba(255,255,255,.14);padding-top:10px">${br.filter(r => ch.some(c => c.roomId === r.id)).map(r => { const c = ch.find(x => x.roomId === r.id); return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:14px;color:#e0e7ff"><span>${esc(r.name)} · ${plural(c.persons, 'person')}</span><b>${peso(c.perPerson)} each</b></div>`; }).join('')}</div>
+            <div style="margin-top:10px;display:grid;gap:6px;border-top:1px solid rgba(255,255,255,.14);padding-top:10px">${br.filter(r => ch.some(c => c.roomId === r.id)).map(r => { const c = ch.find(x => x.roomId === r.id); return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:14px;color:#e0e7ff"><span>${esc(r.name)} · ${plural(ch.filter(x => x.roomId === r.id).length, 'person')}</span><b>${peso(c.perPerson)} each</b></div>`; }).join('')}</div>
             <div class="progress"><i style="width:${pct}%"></i></div>
-            <div class="lbl" style="margin-top:6px">${paidN} of ${plural(ch.length, 'room')} paid · ${pct}% collected</div>`
+            <div class="lbl" style="margin-top:6px">${paidN} of ${plural(ch.length, 'person')} paid · ${pct}% collected</div>`
           : `<div class="lbl">No building bill yet</div><div style="margin-top:6px;font-size:14px;color:#e0e7ff;line-height:1.5">Type the main meter reading. The bill is split equally across occupied rooms, then each room's share is split among its persons.</div>`}</div>
       </div></div>`;
   } else {
@@ -532,7 +553,7 @@ function billCard(b, label) {
       + (b.other ? kv('Other', peso(b.other) + (b.otherNote ? ` <span class="muted">(${esc(b.otherNote)})</span>` : '')) : '')
       + (b.persons > 1 ? kv('Per person', '≈ ' + peso(b.amount / b.persons)) : '');
   return `<div class="bill">
-    <div class="bill-top"><div>${label ? `<div class="btitle">${esc(label)}</div>` : ''}<div class="lbl">${ic('cal', 13)} ${periodLabel(b)}</div></div>
+    <div class="bill-top"><div>${(label || (sh && b.personName)) ? `<div class="btitle">${esc(label || b.personName)}</div>` : ''}<div class="lbl">${ic('cal', 13)} ${periodLabel(b)}</div></div>
       <div style="text-align:right"><div class="amt">${b.type === 'share' ? peso(b.perPerson) + ' <span class="lbl">each</span>' : peso(b.amount)}</div>${statusChip(b)}</div></div>
     <div class="kvs">${kvs}</div>
     ${b.paid && b.paidDate ? `<div class="lbl" style="margin-top:10px">${ic('check', 13)} Paid on ${fmtDate(b.paidDate)}</div>` : ''}
@@ -582,13 +603,13 @@ function renderBuilding(data) {
     const kv = (k, v) => `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`;
     return `<div class="bill">
       <div class="bill-top"><div><div class="btitle">${monthName(bb.readingDate.slice(0, 7))}</div><div class="lbl">${ic('cal', 13)} ${periodLabel(bb)}</div></div>
-        <div style="text-align:right"><div class="amt">${peso(bb.total)}</div><span class="chip ${paid.length === ch.length ? 'ok' : 'warn'}">${paid.length}/${ch.length} rooms paid</span></div></div>
+        <div style="text-align:right"><div class="amt">${peso(bb.total)}</div><span class="chip ${paid.length === ch.length ? 'ok' : 'warn'}">${paid.length}/${ch.length} persons paid</span></div></div>
       <div class="kvs">${bb.method === 'reading' ? kv('Main meter', `${fmtNum(bb.prevReading)} → ${fmtNum(bb.currReading)}`) + kv('Used', `${fmtNum(bb.kwh)} kWh`) + kv('Rate', `${peso(bb.rate)}/kWh`) : kv('Bill amount', peso(bb.totalInput))}
         ${bb.other ? kv('Other', peso(bb.other)) : ''}${kv('Occupied rooms', bb.roomCount)}${kv('Per room', peso(bb.roomShare) + (bb.roundUp ? ' <span class="muted">(rounded)</span>' : ''))}</div>
       <div class="progress light"><i style="width:${pct}%"></i></div>
       <div class="lbl" style="margin-top:6px">Collected ${peso(sum(paid))} of ${peso(sum(ch))}</div>
       <div class="rlist">${ch.map(c => `<div class="rline"><div class="avatar" style="width:34px;height:34px;font-size:13px;border-radius:10px">${esc(initials((rm[c.roomId] || {}).name || '?'))}</div>
-        <div class="grow"><b>${esc((rm[c.roomId] || {}).name || 'Deleted room')}</b><div class="lbl">${plural(c.persons, 'person')} × ${peso(c.perPerson)}</div></div>
+        <div class="grow"><b>${esc(c.personName || 'Person')}</b><div class="lbl">${esc((rm[c.roomId] || {}).name || 'Deleted room')} · ${peso(c.perPerson)} each</div></div>
         <b>${peso(c.amount)}</b><button class="btn sm ${c.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${c.id}">${c.paid ? 'Paid ✓' : 'Mark paid'}</button></div>`).join('')}</div>
       <div class="bill-actions"><button class="btn ghost sm" data-act="sendBBill" data-id="${bb.id}">${ic('send', 15)} Send summary</button>
         <button class="btn ghost sm" data-act="editBBill" data-id="${bb.id}">${ic('edit', 15)} Edit</button>
@@ -603,7 +624,7 @@ function renderUnpaid(data) {
   const un = byDate(data.bills.filter(b => !b.paid));
   view.innerHTML = `<div class="tiles"><div class="tile"><div class="ti" style="background:var(--bad-50);color:var(--bad)">${ic('wallet', 22)}</div>
       <div><div class="lbl">Total unpaid · ${plural(un.length, 'bill')}</div><div class="tv" style="color:var(--bad)">${peso(sum(un))}</div></div></div></div>
-    <div style="margin-top:16px">${un.length ? un.map(b => { const r = rm[b.roomId] || {}; return billCard(b, `${(bm[r.buildingId] || {}).name || ''} · ${r.name || 'Deleted room'}${r.tenant ? ' — ' + r.tenant : ''}`); }).join('')
+    <div style="margin-top:16px">${un.length ? un.map(b => { const r = rm[b.roomId] || {}; return billCard(b, `${(bm[r.buildingId] || {}).name || ''} · ${r.name || 'Deleted room'}${b.personName ? ' — ' + b.personName : (r.tenant ? ' — ' + r.tenant : '')}`); }).join('')
       : `<div class="card empty"><div class="ei" style="background:var(--ok-50);color:var(--ok)">${ic('check', 30)}</div><h3>All bills are paid</h3><p class="muted">Nice work — nobody owes anything.</p></div>`}</div>`;
 }
 
@@ -705,15 +726,21 @@ async function quickRoom(id, val) {
 }
 async function writeCharges(bbId, bb, rooms) {
   const old = await DB.chargesOf(bbId);
-  const pm = Object.fromEntries(old.map(x => [x.roomId, x]));
+  const pm = {};
+  old.forEach(x => { pm[x.roomId + '|' + (x.personNo || '*')] = x; });
   for (const x of old) await DB.del('bills', x.id);
   const { roomCount, roomShare } = roomSplit(bb.total, bb.roomPersons);
   for (const r of rooms) {
     const n = +(bb.roomPersons[r.id] || 0); if (!n) continue;
-    const pp = share(roomShare, n, bb.roundUp), o = pm[r.id];
-    await DB.put('bills', { type: 'share', bbillId: bbId, roomId: r.id, buildingId: bb.buildingId, period: bb.period,
-      readingDate: bb.readingDate, prevDate: bb.prevDate, days: bb.days, persons: n, roomCount, roomShare,
-      buildingTotal: bb.total, perPerson: pp, amount: r2(pp * n), paid: o ? o.paid : false, paidDate: o ? o.paidDate : '' });
+    const pp = share(roomShare, n, bb.roundUp);
+    const names = (r.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
+    for (let i = 1; i <= n; i++) {
+      const o = pm[r.id + '|' + i] || pm[r.id + '|*'];
+      await DB.put('bills', { type: 'share', bbillId: bbId, roomId: r.id, buildingId: bb.buildingId, period: bb.period,
+        readingDate: bb.readingDate, prevDate: bb.prevDate, days: bb.days, personNo: i, personName: names[i - 1] || `Person ${i}`,
+        persons: 1, roomCount, roomShare, buildingTotal: bb.total, perPerson: pp, amount: pp,
+        paid: o ? !!o.paid : false, paidDate: o ? (o.paidDate || '') : '' });
+    }
   }
 }
 async function quickBld(id, val) {
@@ -788,7 +815,7 @@ async function roomForm(id, buildingId) {
       <div><label class="f">Room name / number *</label><input id="fName" value="${esc(r.name)}" placeholder="e.g. Room 1"></div></div>
     <div class="two"><div><label class="f">Persons staying</label><input id="fOcc" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.occupants)}"></div>
       <div><label class="f">Contact number</label><input id="fPhone" type="tel" value="${esc(r.phone)}"></div></div>
-    <label class="f">Tenant name(s)</label><input id="fTenant" value="${esc(r.tenant)}" placeholder="e.g. Juan, Pedro, Maria">
+    <label class="f">Tenant names (separate with commas, one per person)</label><input id="fTenant" value="${esc(r.tenant)}" placeholder="e.g. Juan, Pedro, Maria">
     <div id="fStart" class="two"><div><label class="f">Room meter starting reading</label><input id="fInit" type="number" inputmode="decimal" step="0.01" value="${esc(r.startReading ?? '')}" placeholder="optional"></div>
       <div><label class="f">Date of that reading</label><input id="fDate" type="date" value="${esc(r.startDate || today())}"></div></div>
     <label class="f">Notes</label><textarea id="fNotes" rows="2">${esc(r.notes)}</textarea>
@@ -953,6 +980,12 @@ function showText(title, text) {
 }
 const stat = b => b.paid ? 'PAID' + (b.paidDate ? ' (' + fmtDate(b.paidDate) + ')' : '') : 'UNPAID';
 const periodText = x => x.prevDate ? `${fmtDate(x.prevDate)} – ${fmtDate(x.readingDate)} (${plural(x.days, 'day')})` : fmtDate(x.readingDate);
+function roomGroups(ch, rooms) {
+  const m = new Map();
+  ch.forEach(c => { if (!m.has(c.roomId)) m.set(c.roomId, []); m.get(c.roomId).push(c); });
+  return [...m].flatMap(([rid, cs]) => [`${(rooms[rid] || {}).name || 'Room'} · room total ${peso(cs[0].roomShare)}`,
+    ...cs.map(c => `   ${c.personName || 'Person'}: ${peso(c.amount)} — ${c.paid ? 'PAID ✅' : 'UNPAID'}`), '']);
+}
 function bbLines(bb) {
   return [bb.method === 'reading' ? `Main meter: ${fmtNum(bb.prevReading)} → ${fmtNum(bb.currReading)} = ${fmtNum(bb.kwh)} kWh × ${peso(bb.rate)}` : `Electric bill amount: ${peso(bb.totalInput)}`,
     bb.other ? `Other charges: ${peso(bb.other)}${bb.otherNote ? ' (' + bb.otherNote + ')' : ''}` : null,
@@ -961,11 +994,11 @@ function bbLines(bb) {
 async function sendBill(id) {
   const b = await DB.get('bills', id), r = (await DB.get('rooms', b.roomId)) || {}, bl = (await DB.get('buildings', r.buildingId)) || {};
   let mid;
-  if (b.type === 'share') { const bb = (await DB.get('bbills', b.bbillId)) || {}; mid = [...bbLines(bb), '', `Room total: ${peso(b.amount)}`, `Each of the ${plural(b.persons, 'person')} pays: ${peso(b.perPerson)}`]; }
+  if (b.type === 'share') { const bb = (await DB.get('bbills', b.bbillId)) || {}; mid = [...bbLines(bb), '', `Room total: ${peso(b.roomShare)}`, `Name: ${b.personName || ''}`]; }
   else mid = [`Previous reading: ${fmtNum(b.prevReading)} kWh`, `Present reading: ${fmtNum(b.currReading)} kWh`, `Consumption: ${fmtNum(b.kwh)} kWh × ${peso(b.rate)}`,
     b.other ? `Other charges: ${peso(b.other)}${b.otherNote ? ' (' + b.otherNote + ')' : ''}` : null, b.persons > 1 ? `(≈ ${peso(b.amount / b.persons)} each for ${plural(b.persons, 'person')})` : null];
   const lines = ['⚡ ELECTRIC BILL', `${SET.name} — ${bl.name || ''}`, '', `Room: ${r.name || ''}`, r.tenant ? `Tenant: ${r.tenant}` : null,
-    `Billing period: ${periodText(b)}`, '', ...mid, '', (b.type === 'share' ? `EACH PERSON PAYS: ${peso(b.perPerson)}` : `TOTAL DUE: ${peso(b.amount)}`), `Status: ${stat(b)}`, '', 'Salamat po! 🙏'].filter(x => x !== null);
+    `Billing period: ${periodText(b)}`, '', ...mid, '', `TOTAL DUE: ${peso(b.amount)}`, `Status: ${stat(b)}`, '', 'Salamat po! 🙏'].filter(x => x !== null);
   showText('Send bill to tenant', lines.join('\n'));
 }
 async function sendBBill(id) {
@@ -973,7 +1006,7 @@ async function sendBBill(id) {
   const rooms = Object.fromEntries((await DB.all('rooms')).map(r => [r.id, r]));
   const ch = (await DB.chargesOf(id)).sort((a, b) => byName(rooms[a.roomId] || {}, rooms[b.roomId] || {}));
   const lines = [`⚡ ELECTRIC BILL — ${bl.name || ''}`, SET.name, `Billing period: ${periodText(bb)}`, '', ...bbLines(bb).filter(x => x !== null), '',
-    ...ch.map(c => `${(rooms[c.roomId] || {}).name || 'Room'} (${plural(c.persons, 'person')}): EACH ${peso(c.perPerson)} · room total ${peso(c.amount)} — ${c.paid ? 'PAID ✅' : 'UNPAID'}`), '', 'Salamat po! 🙏'];
+    ...roomGroups(ch, rooms), '', 'Salamat po! 🙏'];
   showText('Building bill summary', lines.join('\n'));
 }
 
