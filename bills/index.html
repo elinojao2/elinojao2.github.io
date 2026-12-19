@@ -212,6 +212,19 @@ td.n,th.n{text-align:right}
 .exroom{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .ex-chip{border:1px solid rgba(127,127,190,.45);background:rgba(127,127,190,.14);color:inherit;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;transition:background .2s,opacity .2s}
 .ex-chip.off{border-color:rgba(148,163,184,.5);background:rgba(148,163,184,.14);text-decoration:line-through;opacity:.75}
+.bldgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px;margin-top:4px}
+.bldcard{cursor:pointer;text-align:left;background:#fff;border:1px solid #e5e7eb;border-radius:22px;box-shadow:0 2px 12px rgba(15,23,42,.06);padding:16px;display:flex;flex-direction:column;gap:12px;font:inherit;color:inherit;transition:transform .2s ease,box-shadow .2s ease}
+.bldcard:hover{transform:translateY(-3px);box-shadow:0 14px 34px rgba(15,23,42,.12)}
+.bldcard img{width:100%;height:170px;object-fit:contain;background:linear-gradient(#f5f8ff,#eaf1ff);border-radius:16px}
+.bldname{font-size:20px;font-weight:800;color:#0f172a}
+.bldfoot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.bldfoot .go{color:#4f46e5;font-weight:700;font-size:14px}
+.room-ico{width:52px;height:52px;object-fit:contain;border-radius:14px;background:#eef4ff;flex:none}
+#view:not(.no-anim) .bldcard{animation:ax-fadeUp .5s cubic-bezier(.2,.8,.2,1) both}
+#view:not(.no-anim) .bldgrid > :nth-child(2){animation-delay:.08s}
+#view:not(.no-anim) .bldgrid > :nth-child(3){animation-delay:.16s}
+@keyframes ax-zoomIn{from{opacity:0;transform:scale(.94) translateY(12px)}to{opacity:1;transform:none}}
+#view:not(.no-anim) .bcard{animation:ax-zoomIn .6s cubic-bezier(.2,.8,.2,1) both}
 </style>
 </head>
 <body>
@@ -493,7 +506,7 @@ function roomCard(r, b, data) {
   const chip = !persons.length ? '' : paidN === persons.length ? `<span class="chip ok">${ic('check', 12)} All paid</span>`
     : paidN ? `<span class="chip warn">${paidN} of ${persons.length} paid</span>` : '<span class="chip bad">Unpaid</span>';
   return `<div class="rcard">
-    <div class="rc-head"><div class="avatar ${shared ? '' : 'sub'}">${esc(initials(r.name))}</div>
+    <div class="rc-head"><img class="room-ico" src="icons/room.png" alt="">
       <div class="grow"><div class="rname">${esc(r.name)}</div><div class="rsub">${esc(r.tenant || 'No tenant names yet')}</div></div>
       ${shared ? chip : statusChip(lastBill)}</div>
     <div class="rc-meta">
@@ -524,7 +537,7 @@ function roomCard(r, b, data) {
     </div></div>`;
 }
 
-function buildingSection(b, data) {
+function buildingSection(b, data, page = false) {
   const br = data.rooms.filter(r => r.buildingId === b.id);
   const ppl = br.reduce((s, r) => s + (+r.occupants || 0), 0);
   const shared = b.mode === 'shared';
@@ -535,9 +548,9 @@ function buildingSection(b, data) {
     const ch = lb ? data.bills.filter(x => x.bbillId === lb.id) : [];
     const paidN = ch.filter(x => x.paid).length, pct = ch.length ? Math.round(sum(ch.filter(x => x.paid)) / (sum(ch) || 1) * 100) : 0;
     head = `<div class="bcard">
-      <div class="bc-top"><div><div class="eyebrow">${ic('building', 14)} One main meter · split equally per person</div><h2>${esc(b.name)}</h2>
+      <div class="bc-top"><div><div class="eyebrow">${ic('building', 14)} One main meter · split equally per person</div>${page ? '' : `<h2>${esc(b.name)}</h2>`}
         <div class="chips"><span class="chip glass">${ic('users', 13)} ${plural(ppl, 'person')} · ${plural(br.length, 'room')}</span>${last ? dueChip(last.date) : '<span class="chip warn">Needs starting reading</span>'}</div></div>
-        <div class="bc-actions"><button class="btn light sm" data-act="openBuilding" data-id="${b.id}">${ic('list', 15)} Bills</button>
+        <div class="bc-actions"><button class="btn light sm" data-act="openBills" data-id="${b.id}">${ic('list', 15)} Bills</button>
           <button class="btn light sm" data-act="newBBill" data-id="${b.id}">${ic('sliders', 15)} Advanced</button>
           <button class="btn light sm" data-act="addRoom" data-id="${b.id}">${ic('plus', 15)} Room</button>
           <button class="icon-btn dark" data-act="editBuilding" data-id="${b.id}" aria-label="Edit building">${ic('edit', 16)}</button></div></div>
@@ -556,7 +569,7 @@ function buildingSection(b, data) {
     const bills = data.bills.filter(x => br.some(r => r.id === x.roomId));
     const un = owedSum(bills);
     head = `<div class="bcard sub">
-      <div class="bc-top"><div><div class="eyebrow">${ic('gauge', 14)} Each room has its own meter</div><h2>${esc(b.name)}</h2>
+      <div class="bc-top"><div><div class="eyebrow">${ic('gauge', 14)} Each room has its own meter</div>${page ? '' : `<h2>${esc(b.name)}</h2>`}
         <div class="chips"><span class="chip glass">${ic('users', 13)} ${plural(ppl, 'person')} · ${plural(br.length, 'room')}</span>
           <span class="chip glass">${ic('bolt', 13)} ${peso(SET.rate)}/kWh</span>${un > 0 ? `<span class="chip glass">Unpaid ${peso(un)}</span>` : ''}</div></div>
         <div class="bc-actions"><button class="btn light sm" data-act="addRoom" data-id="${b.id}">${ic('plus', 15)} Room</button>
@@ -595,7 +608,7 @@ function renderHome(data) {
       ${tile('coins', 'var(--ok-50)', 'var(--ok)', 'Collected this month', peso(collected))}
       ${tile('bolt', 'var(--pri-50)', 'var(--pri)', 'Billed this month', peso(billed))}
       ${tile('clock', 'var(--warn-50)', 'var(--warn)', 'Meters to read', dueN)}
-    </div>` + buildings.map(b => buildingSection(b, data)).join('');
+    </div>` + `<div class="bldgrid">${buildings.map(b => buildingCardHTML(b, data)).join('')}</div>`;
 }
 
 /* ================= ROOM DETAIL ================= */
@@ -616,7 +629,7 @@ function billCard(b, label) {
     <div class="bill-actions">
       ${sh ? `<button class="btn sm ${b.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${b.id}">${b.paid ? 'Mark unpaid' : ic('check', 15) + ' Mark paid'}</button>` : `<button class="btn sm ok" data-act="payPick" data-id="${b.id}">${ic('check', 15)} Who paid?</button>`}
       <button class="btn ghost sm" data-act="sendBill" data-id="${b.id}">${ic('send', 15)} Send</button>
-      ${sh ? `<button class="btn ghost sm" data-act="openBuilding" data-id="${b.buildingId}">${ic('building', 15)} Building bill</button>`
+      ${sh ? `<button class="btn ghost sm" data-act="openBills" data-id="${b.buildingId}">${ic('building', 15)} Building bill</button>`
            : `<button class="btn ghost sm" data-act="editBill" data-id="${b.id}">${ic('edit', 15)} Edit</button>
               <button class="btn ghost sm" style="color:var(--bad)" data-act="delBill" data-id="${b.id}">${ic('trash', 15)} Delete</button>`}
     </div></div>`;
@@ -645,7 +658,7 @@ function renderRoom(data) {
 }
 
 /* ================= SHARED BUILDING BILLS ================= */
-function renderBuilding(data) {
+function renderBills(data) {
   const b = data.buildings.find(x => x.id === current.buildingId);
   if (!b) return go({});
   const rm = Object.fromEntries(data.rooms.map(r => [r.id, r]));
@@ -1234,6 +1247,35 @@ function rentUnpaidHTML(data) {
   }).join('');
 }
 
+/* ================= DASHBOARD → BUILDING → ROOMS ================= */
+// Small press-in animation on the tapped card before the next screen opens
+function pulse(el) {
+  return new Promise(res => {
+    if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches || !el.animate) return res();
+    const a = el.animate([{ transform: 'scale(1)' }, { transform: 'scale(.96)' }, { transform: 'scale(1.02)', opacity: .9 }], { duration: 260, easing: 'ease-out' });
+    a.onfinish = res; setTimeout(res, 300);
+  });
+}
+function buildingCardHTML(b, data) {
+  const rooms = data.rooms.filter(r => r.buildingId === b.id), ids = new Set(rooms.map(r => r.id));
+  const persons = rooms.reduce((s, r) => s + (+r.occupants || 0), 0);
+  const owed = owedSum(data.bills.filter(x => ids.has(x.roomId))) + owedSum((data.rents || []).filter(x => ids.has(x.roomId)));
+  const chip = owed > 0 ? `<span class="chip bad">Unpaid ${peso(owed)}</span>` : '<span class="chip ok">All paid</span>';
+  const mode = b.mode === 'shared' ? 'One main meter' : 'Own meter per room';
+  return `<button type="button" class="bldcard" data-act="openBuilding" data-id="${b.id}">
+    <img src="icons/building.png" alt="">
+    <div><div class="bldname">${esc(b.name)}</div><div class="lbl">${plural(rooms.length, 'room')} · ${plural(persons, 'person')} · ${mode}</div></div>
+    <div class="bldfoot">${chip}<span class="go">Open rooms ›</span></div></button>`;
+}
+// Opening a building shows its meter readings and room cards; bill history is behind the Bills button
+function renderBuilding(data) {
+  if (current.showBills) return renderBills(data);
+  const b = data.buildings.find(x => x.id === current.buildingId);
+  if (!b) return go({});
+  setTitle(b.name, b.mode === 'shared' ? 'One main meter · split equally per person' : 'Each room has its own meter');
+  view.innerHTML = buildingSection(b, data, true);
+}
+
 /* ================= SEND / SHARE ================= */
 function showText(title, text) {
   openModal(esc(title), `<textarea id="tOut" rows="16" readonly style="margin-top:12px;font-size:14px;line-height:1.5">${esc(text)}</textarea>
@@ -1336,7 +1378,8 @@ document.addEventListener('click', async e => {
     case 'quickSetup': return quickSetup();
     case 'addBuilding': return buildingForm();
     case 'editBuilding': return buildingForm(id);
-    case 'openBuilding': return go({ buildingId: id });
+    case 'openBuilding': await pulse(btn); return go({ buildingId: id });
+    case 'openBills': return go({ buildingId: id, showBills: true });
     case 'newBBill': return bbillForm(id);
     case 'editBBill': { const bb = await DB.get('bbills', id); return bbillForm(bb.buildingId, id); }
     case 'sendBBill': return sendBBill(id);
