@@ -225,6 +225,28 @@ td.n,th.n{text-align:right}
 #view:not(.no-anim) .bldgrid > :nth-child(3){animation-delay:.16s}
 @keyframes ax-zoomIn{from{opacity:0;transform:scale(.94) translateY(12px)}to{opacity:1;transform:none}}
 #view:not(.no-anim) .bcard{animation:ax-zoomIn .6s cubic-bezier(.2,.8,.2,1) both}
+/* Unpaid folders: electric and room rent, each listing the names that still owe */
+.folder{padding:0;overflow:hidden;margin-bottom:18px}
+.fhead{display:flex;align-items:center;gap:14px;padding:18px 20px;background:linear-gradient(180deg,#fff,var(--soft));border-bottom:1px solid var(--line)}
+.fhead h3{margin:0;font-size:17px;letter-spacing:-.01em}
+.fhead .lbl{margin-top:2px}
+.fico{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:var(--pri-50);color:var(--pri);box-shadow:inset 0 0 0 1px rgba(79,70,229,.08)}
+.famt{font-weight:800;font-size:15px;color:var(--bad);background:var(--bad-50);border-radius:999px;padding:6px 14px;white-space:nowrap}
+.prow3{display:flex;align-items:center;gap:12px;width:100%;padding:14px 20px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer;font:inherit;color:inherit;transition:background .15s ease}
+.prow3:last-child{border-bottom:0}
+.prow3:hover{background:var(--soft)}
+.prow3:active{background:#eef2f7}
+.prow3 b{font-weight:650;font-size:15px}
+.prow3 .lbl{font-size:12.5px}
+.prow3::after{content:"›";font-size:20px;line-height:1;color:var(--mute);margin-left:4px}
+.prow3 > b:not(:first-child){font-variant-numeric:tabular-nums}
+/* Payment entry and person detail */
+.rline .btn.sm{min-width:74px;justify-content:center}
+#modalRoot .kv .v{font-size:15px}
+#modalRoot input#pAmt{font-size:20px;font-weight:700;text-align:right;letter-spacing:-.01em}
+#modalRoot .m-actions{margin-top:14px}
+#modalRoot .section-title h3{font-size:15px}
+@media (prefers-reduced-motion: reduce){ .prow3{transition:none} }
 </style>
 </head>
 <body>
@@ -516,10 +538,10 @@ function roomCard(r, b, data) {
     ${shared && persons.length ? `<div class="pers">
       <div class="lbl">Tap a name when they pay</div>
       ${persons.map(p => `<div class="prow2">
-        <div class="grow"><b>${esc(p.personName || 'Person')}</b><div class="lbl">${p.paid ? 'Paid' + (p.paidDate ? ' · ' + fmtShort(p.paidDate) : '') : 'Still to pay'}</div></div>
+        <div class="grow"><b>${esc(p.personName || 'Person')}</b><div class="lbl">${p.paid ? 'Paid' + (p.paidDate ? ' · ' + fmtShort(p.paidDate) : '') : paidFor(p, p.personNo) > 0 ? 'Paid ' + peso(paidFor(p, p.personNo)) + ' · owes ' + peso(owedOf(p)) : 'Still to pay'}</div></div>
         <b class="pamt">${peso(p.amount)}</b>
         <button class="icon-btn" data-act="sendBill" data-id="${p.id}" aria-label="Send">${ic('send', 15)}</button>
-        <button class="btn sm ${p.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${p.id}">${p.paid ? ic('check', 14) + ' Paid' : 'Mark paid'}</button>
+        <button class="btn sm ${p.paid ? 'ghost' : 'ok'}" data-act="payPick" data-id="${p.id}">${p.paid ? ic('check', 14) + ' Paid' : 'Who paid?'}</button>
       </div>`).join('')}
       <div class="lbl" style="margin-top:6px">Room total ${peso(persons[0].roomShare)} · ${plural(persons.length, 'person')}</div>
     </div>` : ''}
@@ -627,7 +649,7 @@ function billCard(b, label) {
     ${b.paid && b.paidDate ? `<div class="lbl" style="margin-top:10px">${ic('check', 13)} Paid on ${fmtDate(b.paidDate)}</div>` : ''}
     ${!b.paid && payersOf(b).length ? `<div class="lbl" style="margin-top:10px">Paid by ${payersOf(b).map(p => esc(p.name)).join(', ')} · still owed ${peso(owedOf(b))}</div>` : ''}
     <div class="bill-actions">
-      ${sh ? `<button class="btn sm ${b.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${b.id}">${b.paid ? 'Mark unpaid' : ic('check', 15) + ' Mark paid'}</button>` : `<button class="btn sm ok" data-act="payPick" data-id="${b.id}">${ic('check', 15)} Who paid?</button>`}
+      ${sh ? `<button class="btn sm ${b.paid ? 'ghost' : 'ok'}" data-act="payPick" data-id="${b.id}">${b.paid ? 'Payments' : ic('check', 15) + ' Who paid?'}</button>` : `<button class="btn sm ok" data-act="payPick" data-id="${b.id}">${ic('check', 15)} Who paid?</button>`}
       <button class="btn ghost sm" data-act="sendBill" data-id="${b.id}">${ic('send', 15)} Send</button>
       ${sh ? `<button class="btn ghost sm" data-act="openBills" data-id="${b.buildingId}">${ic('building', 15)} Building bill</button>`
            : `<button class="btn ghost sm" data-act="editBill" data-id="${b.id}">${ic('edit', 15)} Edit</button>
@@ -680,7 +702,7 @@ function renderBills(data) {
       <div class="lbl" style="margin-top:6px">Collected ${peso(sum(paid))} of ${peso(sum(ch))}</div>
       <div class="rlist">${ch.map(c => `<div class="rline"><div class="avatar" style="width:34px;height:34px;font-size:13px;border-radius:10px">${esc(initials((rm[c.roomId] || {}).name || '?'))}</div>
         <div class="grow"><b>${esc(c.personName || 'Person')}</b><div class="lbl">${esc((rm[c.roomId] || {}).name || 'Deleted room')} · ${peso(c.perPerson)} each</div></div>
-        <b>${peso(c.amount)}</b><button class="btn sm ${c.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${c.id}">${c.paid ? 'Paid ✓' : 'Mark paid'}</button></div>`).join('')}</div>
+        <b>${peso(c.amount)}</b><button class="btn sm ${c.paid ? 'ghost' : 'ok'}" data-act="payPick" data-id="${c.id}">${c.paid ? 'Paid ✓' : 'Who paid?'}</button></div>`).join('')}</div>
       <div class="bill-actions"><button class="btn ghost sm" data-act="bbPhoto" data-id="${bb.id}">Photo</button>
         <button class="btn ghost sm" data-act="sendBBill" data-id="${bb.id}">${ic('send', 15)} Send summary</button>
         <button class="btn ghost sm" data-act="editBBill" data-id="${bb.id}">${ic('edit', 15)} Edit</button>
@@ -689,15 +711,67 @@ function renderBills(data) {
 }
 
 /* ================= UNPAID ================= */
-function renderUnpaid(data) {
-  setTitle('Unpaid bills', 'Everyone who still owes');
+// One line per person per bill: what they owe, what they have paid
+function personLedger(data) {
   const rm = Object.fromEntries(data.rooms.map(r => [r.id, r])), bm = Object.fromEntries(data.buildings.map(b => [b.id, b]));
-  const un = byDate(data.bills.filter(b => !b.paid));
+  const items = [];
+  const add = (store, bl) => {
+    const room = rm[bl.roomId] || {}, bname = (bm[room.buildingId] || {}).name || '';
+    for (const row of payRows(bl, store, room)) {
+      const paid = paidFor(bl, row.no), owed = r2(Math.max(0, row.amount - paid));
+      items.push({ store, id: bl.id, no: row.no, name: row.name, key: nameKey(row.name), amount: row.amount, paid, owed,
+        roomName: room.name || 'Room', buildingName: bname, period: store === 'rents' ? bl.period : bl.readingDate });
+    }
+  };
+  data.bills.filter(b => b.type === 'room' || b.type === 'share').forEach(b => add('bills', b));
+  (data.rents || []).forEach(x => add('rents', x));
+  return items;
+}
+const nameKey = n => String(n || '').trim().toLowerCase();
+function folderHTML(store, title, icon, items) {
+  const m = new Map();
+  items.filter(i => i.store === store && i.owed > 0).forEach(i => {
+    if (!m.has(i.key)) m.set(i.key, { name: i.name, owed: 0, n: 0, paid: 0, rooms: new Set() });
+    const g = m.get(i.key); g.owed = r2(g.owed + i.owed); g.paid = r2(g.paid + i.paid); g.n++; g.rooms.add(i.roomName);
+  });
+  const groups = [...m.values()].sort(byName);
+  const total = r2(groups.reduce((s, g) => s + g.owed, 0));
+  return `<div class="card folder">
+    <div class="fhead"><div class="fico">${ic(icon, 20)}</div><div class="grow"><h3>${title}</h3><div class="lbl">${plural(groups.length, 'person')} still to pay</div></div><div class="famt">${peso(total)}</div></div>
+    ${groups.length ? groups.map(g => `<button type="button" class="prow3" data-act="person" data-name="${esc(g.name)}">
+        <div class="grow"><b>${esc(g.name)}</b><div class="lbl">${[...g.rooms].map(esc).join(', ')} · ${plural(g.n, store === 'rents' ? 'month' : 'bill')}${g.paid > 0 ? ' · partly paid' : ''}</div></div>
+        <b style="color:var(--bad)">${peso(g.owed)}</b></button>`).join('')
+      : '<div class="lbl" style="padding:16px 18px">Everyone is paid up.</div>'}
+  </div>`;
+}
+function renderUnpaid(data) {
+  setTitle('Unpaid bills', 'Tap a name to see what is paid and unpaid');
+  const items = personLedger(data);
+  const owed = r2(items.reduce((s, i) => s + i.owed, 0));
   view.innerHTML = `<div class="tiles"><div class="tile"><div class="ti" style="background:var(--bad-50);color:var(--bad)">${ic('wallet', 22)}</div>
-      <div><div class="lbl">Total unpaid · ${plural(un.length, 'bill')}</div><div class="tv" style="color:var(--bad)">${peso(owedSum(un))}</div></div></div></div>
-    <div style="margin-top:16px">${un.length ? un.map(b => { const r = rm[b.roomId] || {}; return billCard(b, `${(bm[r.buildingId] || {}).name || ''} · ${r.name || 'Deleted room'}${b.personName ? ' — ' + b.personName : (r.tenant ? ' — ' + r.tenant : '')}`); }).join('')
-      : `<div class="card empty"><div class="ei" style="background:var(--ok-50);color:var(--ok)">${ic('check', 30)}</div><h3>All bills are paid</h3><p class="muted">Nice work — nobody owes anything.</p></div>`}</div>`;
-  view.insertAdjacentHTML('beforeend', rentUnpaidHTML(data));
+      <div><div class="lbl">Total still to pay</div><div class="tv" style="color:var(--bad)">${peso(owed)}</div></div></div></div>
+    <div style="margin-top:16px">${folderHTML('bills', 'Electric bill', 'bolt', items)}${folderHTML('rents', 'Room rent', 'card', items)}</div>`;
+}
+// A person's paid and unpaid items across electric and rent
+async function openPerson(name) {
+  const data = await loadAll(), key = nameKey(name);
+  const items = personLedger(data).filter(i => i.key === key);
+  const row = i => `<div class="rline"><div class="grow"><b>${esc(i.roomName)} · ${esc(i.store === 'rents' ? monthName(i.period) : fmtDate(i.period))}</b>
+      <div class="lbl">Paid ${peso(i.paid)} of ${peso(i.amount)}${i.owed > 0 ? ` · still owed ${peso(i.owed)}` : ' · fully paid'}</div></div>
+      <button class="btn sm ${i.owed > 0 ? 'ok' : 'ghost'}" data-open="${i.store}|${i.id}|${i.no}">${i.owed > 0 ? 'Pay' : 'Details'}</button></div>`;
+  const section = (store, title) => {
+    const xs = items.filter(i => i.store === store);
+    if (!xs.length) return '';
+    const unpaid = xs.filter(i => i.owed > 0), paid = xs.filter(i => i.owed <= 0);
+    return `<div class="section-title" style="margin:16px 0 6px"><h3>${title}</h3></div>
+      ${unpaid.length ? `<div class="lbl" style="color:var(--bad);margin-bottom:4px">Unpaid · ${peso(r2(unpaid.reduce((s, i) => s + i.owed, 0)))}</div><div class="rlist">${unpaid.map(row).join('')}</div>` : ''}
+      ${paid.length ? `<div class="lbl" style="color:var(--ok);margin:10px 0 4px">Paid</div><div class="rlist">${paid.map(row).join('')}</div>` : ''}`;
+  };
+  openModal(esc(name), (section('bills', 'Electric bill') + section('rents', 'Room rent')) || '<div class="lbl">No bills or rent recorded for this person.</div>');
+  $$('#modalRoot [data-open]').forEach(btn => btn.onclick = () => {
+    const [st, id, no] = btn.dataset.open.split('|');
+    payPerson(st, Number(id), Number(no), () => openPerson(name));
+  });
 }
 
 /* ================= REPORTS ================= */
@@ -1170,12 +1244,25 @@ function tenantNames(room, n) {
   const a = (room.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
   return Array.from({ length: n }, (_, i) => a[i] || `Person ${i + 1}`);
 }
-// Rows to pay on a bill: room rent uses the stored per-person shares (move-in/out prorated); electric uses the equal split
+// Rows to pay on a bill: a building-bill share is one person; room rent uses per-person shares; electric uses the equal split
 function payRows(bl, store, room) {
+  if (bl.type === 'share') return [{ no: bl.personNo, name: bl.personName || 'Person', amount: bl.amount }];
   if (store === 'rents' && bl.shares) return bl.shares.map(x => ({ no: x.no, name: x.name, amount: x.amount }));
   const sh = personShares(bl);
   return peopleOf(room, store, bl).slice(0, Math.max(1, +bl.persons || 1)).map((p, i) => ({ no: p.no, name: p.name, amount: sh[i] ?? 0 }));
 }
+// What one person has paid on a bill (payments can be partial and several)
+const paidFor = (bl, no) => r2(payersOf(bl).filter(p => p.personNo === no).reduce((s, p) => s + (+p.amount || 0), 0));
+// Save a change to a bill's payments and recalculate whether the bill is paid in full
+async function changePayments(store, id, fn) {
+  const bl = await DB.get(store, id); if (!bl) return null;
+  bl.payments = fn(payersOf(bl));
+  const total = r2(bl.payments.reduce((s, p) => s + (+p.amount || 0), 0));
+  bl.paid = total >= r2(+bl.amount || 0);
+  bl.paidDate = bl.paid ? (bl.paidDate || today()) : '';
+  await DB.put(store, bl); return bl;
+}
+// Bill-level "who paid?": one row per person, tap to record a (partial) payment
 async function payPick(id, store = 'bills') {
   const bl = await DB.get(store, id); if (!bl) return;
   const room = (await DB.get('rooms', bl.roomId)) || {};
@@ -1184,25 +1271,46 @@ async function payPick(id, store = 'bills') {
     bl.payments = rows.map(p => ({ personNo: p.no, name: p.name, amount: p.amount, date: bl.paidDate || today() }));
     await DB.put(store, bl);
   }
-  const paidBy = no => payersOf(bl).find(p => p.personNo === no);
   openModal(`Who paid? · ${esc(room.name || 'Room')}${store === 'rents' ? ' · room rent' : ''}`, `
-    <div class="lbl">${store === 'rents' ? `Room rent ${peso(bl.amount)}` : `${peso(bl.amount)} ÷ ${plural(rows.length, 'person')}`} · tap Paid for each person who paid. The rest stay payable.</div>
-    <div class="rlist" style="margin-top:12px">${rows.map(pe => { const p = paidBy(pe.no);
-      return `<div class="rline"><div class="grow"><b>${esc(pe.name)}</b><div class="lbl">${p ? 'Paid ' + fmtDate(p.date) : 'Still to pay'}</div></div>
-        <b>${peso(pe.amount)}</b><button class="btn sm ${p ? 'ghost' : 'ok'}" data-pay="${pe.no}">${p ? 'Undo' : 'Paid'}</button></div>`; }).join('')}</div>
-    <div class="calc" style="margin-top:12px">Still owed: <b>${peso(owedOf(bl))}</b></div>`);
-  $$('#modalRoot [data-pay]').forEach(btn => btn.onclick = async () => {
-    const no = Number(btn.dataset.pay), cur = await DB.get(store, id);
-    const curRoom = (await DB.get('rooms', cur.roomId)) || room;
-    const row = payRows(cur, store, curRoom).find(p => p.no === no) || { no, name: `Person ${no}`, amount: 0 };
-    const was = payersOf(cur).some(p => p.personNo === no);
-    const pays = was ? payersOf(cur).filter(p => p.personNo !== no) : [...payersOf(cur), { personNo: no, name: row.name, amount: row.amount, date: today() }];
-    cur.payments = pays;
-    cur.paid = r2(pays.reduce((s, p) => s + (+p.amount || 0), 0)) >= r2(+cur.amount || 0);
-    cur.paidDate = cur.paid ? (cur.paidDate || today()) : '';
-    await DB.put(store, cur);
-    toast(was ? `${row.name}'s payment undone` : `${row.name} paid ${peso(row.amount)}${cur.paid ? ' · bill fully paid' : ''}`);
-    render(); payPick(id, store);
+    <div class="lbl">Total ${peso(bl.amount)}${store === 'rents' ? '' : ` · ${plural(rows.length, 'person')}`} · tap a name to record a payment. Partial payments are fine.</div>
+    <div class="rlist" style="margin-top:12px">${rows.map(pe => { const paid = paidFor(bl, pe.no), owed = r2(Math.max(0, pe.amount - paid));
+      return `<div class="rline"><div class="grow"><b>${esc(pe.name)}</b><div class="lbl">${owed > 0 ? `Paid ${peso(paid)} · still owes ${peso(owed)}` : 'Paid in full'}</div></div>
+        <b>${peso(pe.amount)}</b><button class="btn sm ${owed > 0 ? 'ok' : 'ghost'}" data-pname="${pe.no}">${owed > 0 ? 'Pay' : 'Details'}</button></div>`; }).join('')}</div>
+    <div class="calc" style="margin-top:12px">Still owed on this bill: <b>${peso(owedOf(bl))}</b></div>`);
+  $$('#modalRoot [data-pname]').forEach(btn => btn.onclick = () => payPerson(store, id, Number(btn.dataset.pname), () => payPick(id, store)));
+}
+// One person on one bill: record partial payments, see and remove the payments made so far
+async function payPerson(store, id, no, back) {
+  const bl = await DB.get(store, id); if (!bl) return;
+  const room = (await DB.get('rooms', bl.roomId)) || {};
+  const row = payRows(bl, store, room).find(p => p.no === no) || { no, name: 'Person', amount: 0 };
+  const pays = payersOf(bl).filter(p => p.personNo === no), paid = paidFor(bl, no), owed = r2(Math.max(0, row.amount - paid));
+  const where = store === 'rents' ? `${room.name || 'Room'} · room rent ${monthName(bl.period)}` : `${room.name || 'Room'} · electric ${periodLabel(bl)}`;
+  const done = async msg => { toast(msg); await render(); if (back) back(); else payPerson(store, id, no, null); };
+  openModal(esc(row.name), `<div class="lbl">${esc(where)}</div>
+    <div class="kvs"><div class="kv"><div class="k">Share</div><div class="v">${peso(row.amount)}</div></div>
+      <div class="kv"><div class="k">Paid so far</div><div class="v">${peso(paid)}</div></div>
+      <div class="kv"><div class="k">Still to pay</div><div class="v" style="color:${owed > 0 ? 'var(--bad)' : 'var(--ok)'}">${owed > 0 ? peso(owed) : 'Paid in full'}</div></div></div>
+    <div class="lbl" style="margin-top:12px">Payments</div>
+    <div class="rlist">${pays.length ? pays.map((p, i) => `<div class="rline"><div class="grow"><b>${peso(p.amount)}</b><div class="lbl">${fmtDate(p.date)}</div></div><button class="btn sm ghost" data-del="${i}">Remove</button></div>`).join('') : '<div class="lbl">No payments yet</div>'}</div>
+    ${owed > 0 ? `<label class="f">Amount paid now (₱)</label><input id="pAmt" type="number" inputmode="decimal" step="0.01" min="0" value="${owed}">
+      <div class="m-actions"><button class="btn ok" id="pAdd">${ic('check', 16)} Save payment</button><button class="btn ghost" id="pFull">Paid in full</button></div>` : ''}
+    <div id="pErr" class="err"></div>`);
+  const add = $('#pAdd');
+  if (add) {
+    add.onclick = async () => {
+      const amt = num($('#pAmt').value);
+      if (amt == null || amt <= 0) { $('#pErr').textContent = 'Enter an amount above ₱0.'; return; }
+      if (r2(amt) > owed) { $('#pErr').textContent = `More than still owed (${peso(owed)}).`; return; }
+      await changePayments(store, id, list => [...list, { personNo: no, name: row.name, amount: r2(amt), date: today() }]);
+      await done(`${row.name} paid ${peso(r2(amt))}${r2(amt) === owed ? ' · settled' : ` · still owes ${peso(r2(owed - amt))}`}`);
+    };
+    $('#pFull').onclick = () => { $('#pAmt').value = owed; add.click(); };
+  }
+  $$('#modalRoot [data-del]').forEach(btn => btn.onclick = async () => {
+    const i = Number(btn.dataset.del);
+    await changePayments(store, id, list => { const per = list.filter(p => p.personNo === no); return list.filter(p => p !== per[i]); });
+    await done('Payment removed');
   });
 }
 
@@ -1285,19 +1393,6 @@ function rentBarHTML(r, data) {
     <div><div class="lbl">Room rent · ${monthName(rent.period)}</div><div class="amt">${peso(rent.amount)}</div>${rentShareHTML(rent)}${rentOwedLine(rent)}</div>
     <div style="text-align:right">${rentStatusHTML(rent)}<div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end"><button class="btn ghost sm" data-act="sendRent" data-id="${rent.id}">${ic('send', 15)} Send</button><button class="btn sm ${rent.paid ? 'ghost' : 'ok'}" data-act="payRent" data-id="${rent.id}">Who paid?</button></div></div></div>`;
 }
-function rentUnpaidHTML(data) {
-  const rm = Object.fromEntries(data.rooms.map(r => [r.id, r])), bm = Object.fromEntries(data.buildings.map(b => [b.id, b]));
-  const due = (data.rents || []).filter(x => !x.paid && rm[x.roomId])
-    .sort((a, b) => a.period.localeCompare(b.period) || String(rm[a.roomId].name).localeCompare(String(rm[b.roomId].name), undefined, { numeric: true }));
-  if (!due.length) return '';
-  return `<div class="lbl" style="margin:18px 0 8px">Monthly room rent still to pay · ${peso(owedSum(due))}</div>` + due.map(x => {
-    const r = rm[x.roomId];
-    return `<div class="bill"><div class="bill-top"><div><div class="btitle">${esc((bm[r.buildingId] || {}).name || '')} · ${esc(r.name)} — room rent</div><div class="lbl">${monthName(x.period)} · due ${fmtShort(rentDueDate(x.period))}</div></div>
-      <div style="text-align:right"><div class="amt">${peso(owedOf(x))}</div>${rentStatusHTML(x)}</div></div>
-      ${rentOwedLine(x)}
-      <div class="bill-actions"><button class="btn ghost sm" data-act="sendRent" data-id="${x.id}">${ic('send', 15)} Send</button><button class="btn sm ok" data-act="payRent" data-id="${x.id}">Who paid?</button></div></div>`;
-  }).join('');
-}
 function rentHistoryHTML(r, data) {
   const list = (data.rents || []).filter(x => x.roomId === r.id).sort((a, b) => b.period.localeCompare(a.period));
   if (!list.length) return '';
@@ -1359,13 +1454,13 @@ function showText(title, text) {
   };
   const s = $('#tShare'); if (s) s.onclick = () => navigator.share({ text }).catch(() => {});
 }
-const stat = b => b.paid ? 'PAID' + (b.paidDate ? ' (' + fmtDate(b.paidDate) + ')' : '') : 'UNPAID';
+const stat = b => b.paid ? 'PAID' + (b.paidDate ? ' (' + fmtDate(b.paidDate) + ')' : '') : payersOf(b).length ? 'PARTLY PAID · owes ' + peso(owedOf(b)) : 'UNPAID';
 const periodText = x => x.prevDate ? `${fmtDate(x.prevDate)} – ${fmtDate(x.readingDate)} (${plural(x.days, 'day')})` : fmtDate(x.readingDate);
 function roomGroups(ch, rooms) {
   const m = new Map();
   ch.forEach(c => { if (!m.has(c.roomId)) m.set(c.roomId, []); m.get(c.roomId).push(c); });
   return [...m].flatMap(([rid, cs]) => [`${(rooms[rid] || {}).name || 'Room'} · room total ${peso(cs[0].roomShare)}`,
-    ...cs.map(c => `   ${c.personName || 'Person'}: ${peso(c.amount)} — ${c.paid ? 'PAID ✅' : 'UNPAID'}`), '']);
+    ...cs.map(c => `   ${c.personName || 'Person'}: ${peso(c.amount)} — ${c.paid ? 'PAID ✅' : payersOf(c).length ? 'PARTLY PAID · owes ' + peso(owedOf(c)) : 'UNPAID'}`), '']);
 }
 function bbLines(bb) {
   return [bb.method === 'reading' ? `Main meter: ${fmtNum(bb.prevReading)} → ${fmtNum(bb.currReading)} = ${fmtNum(bb.kwh)} kWh × ${peso(bb.rate)}` : `Electric bill amount: ${peso(bb.totalInput)}`,
@@ -1389,7 +1484,7 @@ async function sendRent(id) {
   const lines = ['🏠 ROOM RENT', `${SET.name} — ${bl.name || ''}`, '', `Room: ${r.name || ''}`, r.tenant ? `Tenant: ${r.tenant}` : null,
     `Month: ${monthName(x.period)}`, `Due date: ${fmtDate(rentDueDate(x.period))}`, '',
     ...rows.map(p => { const s = (x.shares || []).find(q => q.no === p.no), paidP = payersOf(x).some(q => q.personNo === p.no);
-      return `${p.name}: ${peso(p.amount)}${s && s.days !== full ? ` (${plural(s.days, 'day')} this month)` : ''} — ${paidP ? 'PAID ✅' : 'UNPAID'}`; }), '',
+      return `${p.name}: ${peso(p.amount)}${s && s.days !== full ? ` (${plural(s.days, 'day')} this month)` : ''} — ${paidP ? 'PAID ✅' : paidFor(x, p.no) > 0 ? 'PARTLY PAID · owes ' + peso(p.amount - paidFor(x, p.no)) : 'UNPAID'}`; }), '',
     `TOTAL RENT: ${peso(x.amount)}`, `Status: ${x.paid ? 'PAID' : `UNPAID · still owed ${peso(owedOf(x))}`}`, '', 'Salamat po! 🙏'].filter(v => v !== null);
   showText('Send rent to tenant', lines.join('\n'));
 }
@@ -1491,6 +1586,7 @@ document.addEventListener('click', async e => {
     case 'payPick': return payPick(id);
     case 'payRent': return payPick(id, 'rents');
     case 'sendRent': return sendRent(id);
+    case 'person': return openPerson(btn.dataset.name);
     case 'exToggle': {
       btn.dataset.off = btn.dataset.off === '1' ? '0' : '1';
       btn.classList.toggle('off', btn.dataset.off === '1');
