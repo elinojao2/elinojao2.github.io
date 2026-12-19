@@ -179,6 +179,34 @@ td.n,th.n{text-align:right}
 .toast{--tx:-50%}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .pers{display:grid;gap:2px;border-top:1px solid var(--line);padding-top:10px}.prow2{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line)}.prow2 .grow{min-width:0}.pamt{font-size:15px;white-space:nowrap}.pers .btn.sm{white-space:nowrap}
+
+/* ---- motion: loading placeholders, entrances, feedback ---- */
+@keyframes ax-fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes ax-fade{from{opacity:0}to{opacity:1}}
+@keyframes ax-pop{0%{transform:scale(.8);opacity:0}60%{transform:scale(1.08)}100%{transform:scale(1);opacity:1}}
+@keyframes ax-grow{from{width:0}}
+@keyframes ax-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@keyframes ax-spin{to{transform:rotate(360deg)}}
+@keyframes ax-pulse{0%,100%{box-shadow:0 0 0 0 rgba(79,70,229,.30)}50%{box-shadow:0 0 0 7px rgba(79,70,229,0)}}
+.sk{background:linear-gradient(90deg,#eceef5 25%,#f8f9fc 50%,#eceef5 75%);background-size:200% 100%;animation:ax-shimmer 1.3s linear infinite;border-radius:18px;margin:14px 0}
+.sk-hero{height:210px}.sk-card{height:150px}
+.spin{width:16px;height:16px;border:2.5px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;display:inline-block;animation:ax-spin .7s linear infinite}
+#view:not(.no-anim) :is(.rcard,.bcard,.tile,.bill,.card,.panel){animation:ax-fadeUp .5s cubic-bezier(.2,.8,.2,1) both}
+#view:not(.no-anim) :is(.rcard,.bcard,.tile,.bill,.card,.panel):nth-child(2){animation-delay:.06s}
+#view:not(.no-anim) :is(.rcard,.bcard,.tile,.bill,.card,.panel):nth-child(3){animation-delay:.12s}
+#view:not(.no-anim) :is(.rcard,.bcard,.tile,.bill,.card,.panel):nth-child(4){animation-delay:.18s}
+#view:not(.no-anim) :is(.rcard,.bcard,.tile,.bill,.card,.panel):nth-child(5){animation-delay:.24s}
+#view:not(.no-anim) .progress i{animation:ax-grow .9s cubic-bezier(.2,.8,.2,1) both}
+#view.no-anim *{animation:none!important}
+.modal-bg{animation:ax-fade .2s ease-out both}
+.toast{animation:ax-fade .25s ease-out both}
+.count{animation:ax-pop .45s cubic-bezier(.2,.8,.2,1) both}
+.btn:active{transform:scale(.96)}
+.icon-btn:active{transform:scale(.9)}
+.rcard{transition:transform .2s ease,box-shadow .2s ease}
+.rcard:active{transform:scale(.99)}
+.reader .rin:focus{animation:ax-pulse 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 </style>
 </head>
 <body>
@@ -193,7 +221,7 @@ td.n,th.n{text-align:right}
     <h1 id="pageTitle">Dashboard</h1>
     <div id="topActions"></div>
   </div>
-  <div class="page" id="view"></div>
+  <div class="page" id="view"><div class="sk sk-hero"></div><div class="sk sk-card"></div><div class="sk sk-card"></div></div>
 </div>
 <nav class="tabbar" id="tabNav"></nav>
 <div id="modalRoot"></div>
@@ -206,7 +234,7 @@ td.n,th.n{text-align:right}
    bbills    : building bills for shared-meter buildings (split per person)
    bills     : what each room owes — type 'room' (own meter) or 'share' (from a building bill)
    ===================================================================== */
-const DB_NAME = 'ebill_db', DB_VER = 2;
+const DB_NAME = 'ebill_db', DB_VER = 3;
 let db;
 function openDB() {
   return new Promise((res, rej) => {
@@ -220,6 +248,8 @@ function openDB() {
       if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings', { keyPath: 'key' });
       if (!d.objectStoreNames.contains('buildings')) d.createObjectStore('buildings', { keyPath: 'id', autoIncrement: true });
       if (!d.objectStoreNames.contains('bbills')) d.createObjectStore('bbills', { keyPath: 'id', autoIncrement: true }).createIndex('buildingId', 'buildingId');
+      if (!d.objectStoreNames.contains('rents')) { const rs = d.createObjectStore('rents', { keyPath: 'id', autoIncrement: true });
+        rs.createIndex('roomId', 'roomId'); rs.createIndex('roomPeriod', ['roomId', 'period'], { unique: true }); }
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -372,8 +402,8 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 async function loadAll() {
-  const [buildings, rooms, bills, bbills] = await Promise.all([DB.all('buildings'), DB.all('rooms'), DB.all('bills'), DB.all('bbills')]);
-  return { buildings: buildings.sort(byName), rooms: rooms.sort(byName), bills, bbills };
+  const [buildings, rooms, bills, bbills, rents] = await Promise.all([DB.all('buildings'), DB.all('rooms'), DB.all('bills'), DB.all('bbills'), DB.all('rents')]);
+  return { buildings: buildings.sort(byName), rooms: rooms.sort(byName), bills, bbills, rents };
 }
 
 /* ---------- reading history helpers ---------- */
@@ -404,12 +434,15 @@ const statusChip = b => !b ? '<span class="chip neutral">No bill yet</span>' : b
 /* ================= NAVIGATION ================= */
 const TABS = [['home', 'Dashboard', 'home'], ['unpaid', 'Unpaid', 'card'], ['reports', 'Reports', 'chart'], ['settings', 'Settings', 'sliders']];
 let current = { tab: 'home', roomId: null, buildingId: null };
-function go(state) { current = { tab: 'home', roomId: null, buildingId: null, ...state }; window.scrollTo(0, 0); render(); }
+let animNext = true; // animate the screen only when navigating, not on every save
+function go(state) { current = { tab: 'home', roomId: null, buildingId: null, ...state }; window.scrollTo(0, 0); animNext = true; render(); }
 $('#backBtn').innerHTML = ic('back', 20);
 $('#backBtn').onclick = () => go({ tab: current.tab });
 $('#logoIc').innerHTML = ic('bolt', 22);
 
 async function render() {
+  view.classList.toggle('no-anim', !animNext); animNext = false;
+  await ensureRents();
   const data = await loadAll();
   const unpaidN = data.bills.filter(b => !b.paid).length;
   const navHtml = cls => TABS.map(([k, label, icon]) => `<button class="${cls} ${current.tab === k ? 'active' : ''}" data-tab="${k}">${ic(icon, cls === 'navitem' ? 19 : 22)}<span>${label}</span>${k === 'unpaid' && unpaidN ? `<span class="count">${unpaidN}</span>` : ''}</button>`).join('');
@@ -475,6 +508,7 @@ function roomCard(r, b, data) {
       : `${lastBill ? `<div class="rc-amt"><div><div class="lbl">Latest bill · ${fmtShort(lastBill.readingDate)}</div><div class="amt">${peso(lastBill.amount)}</div></div>
           ${due > 0 ? `<div class="bal">Balance<br><b>${peso(due)}</b></div>` : '<div class="bal" style="color:var(--ok)">All paid</div>'}</div>` : ''}
         ${readerHTML('room', r.id, last, occ, false)}`}
+    ${rentBarHTML(r, data)}
     <div class="rc-foot">
       ${!shared && lastBill && !lastBill.paid ? `<button class="btn ok sm" data-act="payPick" data-id="${lastBill.id}">${ic('check', 15)} Who paid?</button>` : ''}
       ${!shared && lastBill ? `<button class="btn ghost sm" data-act="sendBill" data-id="${lastBill.id}">${ic('send', 15)} Send</button>` : ''}
@@ -643,6 +677,7 @@ function renderUnpaid(data) {
       <div><div class="lbl">Total unpaid · ${plural(un.length, 'bill')}</div><div class="tv" style="color:var(--bad)">${peso(owedSum(un))}</div></div></div></div>
     <div style="margin-top:16px">${un.length ? un.map(b => { const r = rm[b.roomId] || {}; return billCard(b, `${(bm[r.buildingId] || {}).name || ''} · ${r.name || 'Deleted room'}${b.personName ? ' — ' + b.personName : (r.tenant ? ' — ' + r.tenant : '')}`); }).join('')
       : `<div class="card empty"><div class="ei" style="background:var(--ok-50);color:var(--ok)">${ic('check', 30)}</div><h3>All bills are paid</h3><p class="muted">Nice work — nobody owes anything.</p></div>`}</div>`;
+  view.insertAdjacentHTML('beforeend', rentUnpaidHTML(data));
 }
 
 /* ================= REPORTS ================= */
@@ -719,9 +754,10 @@ function updatePreview(i) {
 async function doSave(i) {
   if (i.dataset.saving) return;
   i.dataset.saving = '1';
-  const r = i.closest('.reader');
+  const r = i.closest('.reader'), sb = r.querySelector('[data-act="readSave"]'), label = sb ? sb.innerHTML : '';
+  if (sb) { sb.disabled = true; sb.innerHTML = '<span class="spin"></span>'; }
   const ok = r.dataset.kind === 'bld' ? await quickBld(Number(r.dataset.id), i.value) : await quickRoom(Number(r.dataset.id), i.value);
-  if (!ok) i.dataset.saving = '';
+  if (!ok) { i.dataset.saving = ''; if (sb) { sb.disabled = false; sb.innerHTML = label; } }
 }
 async function quickRoom(id, val) {
   const v = num(val); if (v == null || v < 0) return false;
@@ -832,6 +868,7 @@ async function roomForm(id, buildingId) {
     <div class="two"><div><label class="f">Persons staying</label><input id="fOcc" type="number" inputmode="numeric" min="0" step="1" value="${esc(r.occupants)}"></div>
       <div><label class="f">Contact number</label><input id="fPhone" type="tel" value="${esc(r.phone)}"></div></div>
     <label class="f">Tenant names (separate with commas, one per person)</label><input id="fTenant" value="${esc(r.tenant)}" placeholder="e.g. Juan, Pedro, Maria">
+    <label class="f">Monthly room rent (₱)</label><input id="fRent" type="number" inputmode="decimal" step="0.01" value="${esc(r.rent ?? '')}" placeholder="e.g. 2500">
     <div id="fStart" class="two"><div><label class="f">Room meter starting reading</label><input id="fInit" type="number" inputmode="decimal" step="0.01" value="${esc(r.startReading ?? '')}" placeholder="optional"></div>
       <div><label class="f">Date of that reading</label><input id="fDate" type="date" value="${esc(r.startDate || today())}"></div></div>
     <label class="f">Notes</label><textarea id="fNotes" rows="2">${esc(r.notes)}</textarea>
@@ -846,13 +883,14 @@ async function roomForm(id, buildingId) {
     if (occ == null || occ < 0 || !Number.isInteger(occ)) { $('#fErr').textContent = 'Persons must be a whole number, 0 or more.'; return; }
     const sr = num($('#fInit').value);
     await DB.put('rooms', { ...r, buildingId: Number($('#fBld').value), name, occupants: occ, tenant: $('#fTenant').value.trim(),
-      phone: $('#fPhone').value.trim(), startReading: sr, startDate: sr == null ? null : ($('#fDate').value || today()), notes: $('#fNotes').value.trim() });
+      phone: $('#fPhone').value.trim(), rent: num($('#fRent').value) ?? 0, startReading: sr, startDate: sr == null ? null : ($('#fDate').value || today()), notes: $('#fNotes').value.trim() });
     await refreshLatestSplit(Number($('#fBld').value)); closeModal(); toast('Room saved'); render();
   };
   if (id) $('#fDel').onclick = async () => {
     const bills = await DB.billsOfRoom(id);
     if (!confirm(`Delete ${r.name} and its ${bills.length} bill(s)? This cannot be undone.`)) return;
     for (const b of bills) await DB.del('bills', b.id);
+    for (const x of (await DB.all('rents')).filter(x => x.roomId === id)) await DB.del('rents', x.id);
     await DB.del('rooms', id);
     await refreshLatestSplit(r.buildingId); closeModal(); toast('Room deleted'); go({});
   };
@@ -1076,23 +1114,23 @@ function tenantNames(room, n) {
   const a = (room.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
   return Array.from({ length: n }, (_, i) => a[i] || `Person ${i + 1}`);
 }
-async function payPick(id) {
-  const bl = await DB.get('bills', id); if (!bl) return;
+async function payPick(id, store = 'bills') {
+  const bl = await DB.get(store, id); if (!bl) return;
   const room = (await DB.get('rooms', bl.roomId)) || {};
   const n = Math.max(1, +bl.persons || 1), shares = personShares(bl), names = tenantNames(room, n);
   if (bl.paid && !payersOf(bl).length) { // marked paid before per-person tracking: everyone paid
     bl.payments = shares.map((amount, i) => ({ personNo: i + 1, name: names[i], amount, date: bl.paidDate || today() }));
-    await DB.put('bills', bl);
+    await DB.put(store, bl);
   }
   const paidBy = no => payersOf(bl).find(p => p.personNo === no);
-  openModal(`Who paid? · ${esc(room.name || 'Room')}`, `
+  openModal(`Who paid? · ${esc(room.name || 'Room')}${store === 'rents' ? ' · room rent' : ''}`, `
     <div class="lbl">${peso(bl.amount)} ÷ ${plural(n, 'person')} · tap Paid for each person who paid. The rest stay payable.</div>
     <div class="rlist" style="margin-top:12px">${names.map((nm, i) => { const p = paidBy(i + 1);
       return `<div class="rline"><div class="grow"><b>${esc(nm)}</b><div class="lbl">${p ? 'Paid ' + fmtDate(p.date) : 'Still to pay'}</div></div>
         <b>${peso(shares[i])}</b><button class="btn sm ${p ? 'ghost' : 'ok'}" data-pay="${i + 1}">${p ? 'Undo' : 'Paid'}</button></div>`; }).join('')}</div>
     <div class="calc" style="margin-top:12px">Still owed: <b>${peso(owedOf(bl))}</b></div>`);
   $$('#modalRoot [data-pay]').forEach(btn => btn.onclick = async () => {
-    const no = Number(btn.dataset.pay), cur = await DB.get('bills', id);
+    const no = Number(btn.dataset.pay), cur = await DB.get(store, id);
     const sh = personShares(cur), nm = tenantNames(room, Math.max(1, +cur.persons || 1));
     const was = payersOf(cur).some(p => p.personNo === no);
     let pays = payersOf(cur);
@@ -1100,10 +1138,50 @@ async function payPick(id) {
     cur.payments = pays;
     cur.paid = r2(pays.reduce((s, p) => s + (+p.amount || 0), 0)) >= r2(+cur.amount || 0);
     cur.paidDate = cur.paid ? (cur.paidDate || today()) : '';
-    await DB.put('bills', cur);
+    await DB.put(store, cur);
     toast(was ? `${nm[no - 1]}'s payment undone` : `${nm[no - 1]} paid ${peso(sh[no - 1])}${cur.paid ? ' · bill fully paid' : ''}`);
-    render(); payPick(id);
+    render(); payPick(id, store);
   });
+}
+
+/* ================= MONTHLY ROOM RENT ================= */
+// Creates this month's rent bill for each occupied room that has a rent price, and keeps an unpaid bill in step with the room
+async function ensureRents() {
+  const period = today().slice(0, 7);
+  const rooms = await DB.all('rooms'), rents = await DB.all('rents');
+  for (const r of rooms) {
+    const n = +r.occupants || 0, rent = +r.rent || 0;
+    if (!rent || !n) continue;
+    const cur = rents.find(x => x.roomId === r.id && x.period === period);
+    if (!cur) {
+      try { await P(st('rents', 'readwrite').add({ roomId: r.id, buildingId: r.buildingId, period, amount: rent, persons: n,
+        payments: [], paid: false, paidDate: '', createdAt: new Date().toISOString() })); }
+      catch (e) { /* this month's bill was already created */ }
+    } else if (!cur.paid && !payersOf(cur).length && (cur.amount !== rent || cur.persons !== n)) {
+      cur.amount = rent; cur.persons = n; await DB.put('rents', cur);
+    }
+  }
+}
+function rentBarHTML(r, data) {
+  const rent = (data.rents || []).find(x => x.roomId === r.id && x.period === today().slice(0, 7));
+  if (!rent) return '';
+  const chip = rent.paid ? '<span class="chip ok">Rent paid</span>'
+    : payersOf(rent).length ? `<span class="chip warn">Still owed ${peso(owedOf(rent))}</span>` : '<span class="chip bad">Rent unpaid</span>';
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid #e5e7eb">
+    <div><div class="lbl">Room rent · ${monthName(rent.period)}</div><div class="amt">${peso(rent.amount)}</div></div>
+    <div style="text-align:right">${chip}<div style="margin-top:6px"><button class="btn sm ${rent.paid ? 'ghost' : 'ok'}" data-act="payRent" data-id="${rent.id}">Who paid?</button></div></div></div>`;
+}
+function rentUnpaidHTML(data) {
+  const rm = Object.fromEntries(data.rooms.map(r => [r.id, r])), bm = Object.fromEntries(data.buildings.map(b => [b.id, b]));
+  const due = (data.rents || []).filter(x => !x.paid && rm[x.roomId])
+    .sort((a, b) => a.period.localeCompare(b.period) || String(rm[a.roomId].name).localeCompare(String(rm[b.roomId].name), undefined, { numeric: true }));
+  if (!due.length) return '';
+  return `<div class="lbl" style="margin:18px 0 8px">Monthly room rent still to pay · ${peso(owedSum(due))}</div>` + due.map(x => {
+    const r = rm[x.roomId];
+    return `<div class="bill"><div class="bill-top"><div><div class="btitle">${esc((bm[r.buildingId] || {}).name || '')} · ${esc(r.name)} — room rent</div><div class="lbl">${monthName(x.period)}</div></div>
+      <div style="text-align:right"><div class="amt">${peso(owedOf(x))}</div>${payersOf(x).length ? '<span class="chip warn">Partly paid</span>' : '<span class="chip bad">Unpaid</span>'}</div></div>
+      <div class="bill-actions"><button class="btn sm ok" data-act="payRent" data-id="${x.id}">Who paid?</button></div></div>`;
+  }).join('');
 }
 
 /* ================= SEND / SHARE ================= */
@@ -1152,8 +1230,8 @@ async function sendBBill(id) {
 
 /* ================= BACKUP ================= */
 async function backupData() {
-  const { buildings, rooms, bills, bbills } = await loadAll();
-  return JSON.stringify({ app: 'ebill', version: 3, exportedAt: new Date().toISOString(), settings: SET, buildings, rooms, bills, bbills }, null, 1);
+  const { buildings, rooms, bills, bbills, rents } = await loadAll();
+  return JSON.stringify({ app: 'ebill', version: 4, exportedAt: new Date().toISOString(), settings: SET, buildings, rooms, bills, bbills, rents }, null, 1);
 }
 async function exportCSV() {
   const { buildings, rooms, bills } = await loadAll();
@@ -1178,11 +1256,12 @@ function importForm() {
     try { d = JSON.parse($('#iText').value); } catch (e) { $('#iErr').textContent = 'That is not valid backup data.'; return; }
     if (!d || d.app !== 'ebill' || !Array.isArray(d.rooms) || !Array.isArray(d.bills)) { $('#iErr').textContent = 'This does not look like a backup from this app.'; return; }
     if (!confirm(`Restore ${d.rooms.length} rooms and ${d.bills.length} bills? Current data will be replaced.`)) return;
-    for (const s of ['rooms', 'bills', 'settings', 'buildings', 'bbills']) await DB.clear(s);
+    for (const s of ['rooms', 'bills', 'settings', 'buildings', 'bbills', 'rents']) await DB.clear(s);
     for (const x of d.buildings || []) await DB.put('buildings', x);
     for (const x of d.rooms) await DB.put('rooms', x);
     for (const x of d.bbills || []) await DB.put('bbills', x);
     for (const x of d.bills) await DB.put('bills', x);
+    for (const x of d.rents || []) await DB.put('rents', x);
     SET = { ...DEFAULTS };
     for (const [k, v] of Object.entries(d.settings || {})) await saveSetting(k, v);
     await migrate();
@@ -1229,6 +1308,7 @@ document.addEventListener('click', async e => {
       await DB.put('rooms', r); await refreshLatestSplit(r.buildingId); return render();
     }
     case 'payPick': return payPick(id);
+    case 'payRent': return payPick(id, 'rents');
     case 'togglePaid': {
       const b = await DB.get('bills', id);
       b.paid = !b.paid; b.paidDate = b.paid ? today() : '';
