@@ -269,9 +269,12 @@ async function migrate() {
   for (const b of await DB.all('buildings')) if (b.startReading === undefined) {
     b.startReading = b.initialReading > 0 ? b.initialReading : null; b.startDate = b.startDate || null; await DB.put('buildings', b);
   }
-  for (const bb of await DB.all('bbills')) if (bb.roomCount === undefined && bb.roomPersons) {
-    Object.assign(bb, roomSplit(bb.total, bb.roomPersons)); await DB.put('bbills', bb);
-    await writeCharges(bb.id, bb, rooms.filter(r => r.buildingId === bb.buildingId));
+  if (!SET.v4) { // v4: shared building is split per person across the whole building, not per room
+    for (const bb of await DB.all('bbills')) if (bb.roomPersons) {
+      Object.assign(bb, personSplit(bb.total, bb.roomPersons, bb.roundUp)); delete bb.roomShare; await DB.put('bbills', bb);
+      await writeCharges(bb.id, bb, rooms.filter(r => r.buildingId === bb.buildingId));
+    }
+    await saveSetting('v4', true);
   }
   for (const bb of await DB.all('bbills')) if (bb.roomPersons && (await DB.chargesOf(bb.id)).some(c => c.personNo === undefined)) {
     await writeCharges(bb.id, bb, rooms.filter(r => r.buildingId === bb.buildingId));
@@ -291,6 +294,15 @@ const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const peso = n => '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtNum = n => Number(n || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 });
 const sum = arr => r2(arr.reduce((s, b) => s + (+b.amount || 0), 0));
+// Per-person payments on a bill: b.payments = [{personNo, name, amount, date}]; a bill is paid when everyone has paid
+const payersOf = b => b.payments || [];
+const paidOf = b => b.paid ? (+b.amount || 0) : r2(payersOf(b).reduce((s, p) => s + (+p.amount || 0), 0));
+const owedOf = b => b.paid ? 0 : r2(Math.max(0, (+b.amount || 0) - paidOf(b)));
+const owedSum = arr => r2(arr.reduce((s, b) => s + owedOf(b), 0));
+const paidSum = arr => r2(arr.reduce((s, b) => s + paidOf(b), 0));
+const collectedIn = (arr, m) => r2(arr.reduce((s, b) => s + (payersOf(b).length
+  ? payersOf(b).filter(p => (p.date || '').startsWith(m)).reduce((t, p) => t + (+p.amount || 0), 0)
+  : (b.paid && (b.paidDate || '').startsWith(m) ? (+b.amount || 0) : 0)), 0));
 const num = v => { const n = parseFloat(v); return isNaN(n) ? null : n; };
 const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
 const byDate = a => a.slice().sort((x, y) => (y.readingDate || '').localeCompare(x.readingDate || '') || y.id - x.id);
@@ -305,10 +317,11 @@ const fmtShort = s => s ? parseD(s).toLocaleDateString('en-PH', { month: 'short'
 const monthName = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-PH', { month: 'long', year: 'numeric' }); };
 const periodLabel = b => b.prevDate ? `${fmtShort(b.prevDate)} – ${fmtDate(b.readingDate)} · ${plural(b.days, 'day')}` : `Read ${fmtDate(b.readingDate)}`;
 const share = (total, ppl, up) => ppl ? (up ? Math.ceil(total / ppl) : r2(total / ppl)) : 0;
-// Shared building: total is split equally across rooms that have people; each room's share is then split among its own persons
-function roomSplit(total, rp) {
-  const roomCount = Object.values(rp || {}).filter(n => +n > 0).length;
-  return { roomCount, roomShare: roomCount ? r2(total / roomCount) : 0 };
+// Shared building (one main meter): the total is split equally across ALL persons staying in the building
+function personSplit(total, rp, up) {
+  const counts = Object.values(rp || {}).map(n => +n || 0);
+  const totalPersons = counts.reduce((s, n) => s + n, 0);
+  return { totalPersons, roomCount: counts.filter(n => n > 0).length, perPerson: share(total, totalPersons, up) };
 }
 const initials = n => (String(n).match(/\d+/) || [String(n).trim()[0] || '?'])[0].slice(0, 3).toUpperCase();
 
@@ -386,7 +399,7 @@ function dueChip(lastDate) {
   return `<span class="chip neutral">${ic('cal', 13)} Next reading ${fmtShort(next)}</span>`;
 }
 const isDue = lastDate => !!lastDate && daysBetween(today(), addDays(lastDate, SET.cycle)) <= 3;
-const statusChip = b => !b ? '<span class="chip neutral">No bill yet</span>' : b.paid ? `<span class="chip ok">${ic('check', 12)} Paid</span>` : '<span class="chip bad">Unpaid</span>';
+const statusChip = b => !b ? '<span class="chip neutral">No bill yet</span>' : b.paid ? `<span class="chip ok">${ic('check', 12)} Paid</span>` : payersOf(b).length ? '<span class="chip warn">Partly paid</span>' : '<span class="chip bad">Unpaid</span>';
 
 /* ================= NAVIGATION ================= */
 const TABS = [['home', 'Dashboard', 'home'], ['unpaid', 'Unpaid', 'card'], ['reports', 'Reports', 'chart'], ['settings', 'Settings', 'sliders']];
@@ -432,7 +445,7 @@ function readerHTML(kind, id, last, ppl, dark) {
 function roomCard(r, b, data) {
   const shared = b.mode === 'shared';
   const rb = byDate(data.bills.filter(x => x.roomId === r.id));
-  const due = sum(rb.filter(x => !x.paid)), occ = +r.occupants || 0;
+  const due = owedSum(rb), occ = +r.occupants || 0;
   const latestBB = byDate(data.bbills.filter(x => x.buildingId === b.id))[0];
   const persons = shared && latestBB ? rb.filter(x => x.bbillId === latestBB.id).sort((x, y) => (x.personNo || 0) - (y.personNo || 0)) : [];
   const last = shared ? null : roomLast(r, data.bills);
@@ -463,8 +476,9 @@ function roomCard(r, b, data) {
           ${due > 0 ? `<div class="bal">Balance<br><b>${peso(due)}</b></div>` : '<div class="bal" style="color:var(--ok)">All paid</div>'}</div>` : ''}
         ${readerHTML('room', r.id, last, occ, false)}`}
     <div class="rc-foot">
-      ${!shared && lastBill && !lastBill.paid ? `<button class="btn ok sm" data-act="togglePaid" data-id="${lastBill.id}">${ic('check', 15)} Mark paid</button>` : ''}
+      ${!shared && lastBill && !lastBill.paid ? `<button class="btn ok sm" data-act="payPick" data-id="${lastBill.id}">${ic('check', 15)} Who paid?</button>` : ''}
       ${!shared && lastBill ? `<button class="btn ghost sm" data-act="sendBill" data-id="${lastBill.id}">${ic('send', 15)} Send</button>` : ''}
+      ${!shared && lastBill ? `<button class="btn ghost sm" data-act="billPhoto" data-id="${lastBill.id}">Photo</button>` : ''}
       <button class="btn ghost sm" data-act="openRoom" data-id="${r.id}">${ic('list', 15)} History</button>
       <button class="icon-btn" data-act="editRoom" data-id="${r.id}" aria-label="Edit room">${ic('edit', 16)}</button>
     </div></div>`;
@@ -481,25 +495,26 @@ function buildingSection(b, data) {
     const ch = lb ? data.bills.filter(x => x.bbillId === lb.id) : [];
     const paidN = ch.filter(x => x.paid).length, pct = ch.length ? Math.round(sum(ch.filter(x => x.paid)) / (sum(ch) || 1) * 100) : 0;
     head = `<div class="bcard">
-      <div class="bc-top"><div><div class="eyebrow">${ic('building', 14)} One main meter · split per room, then per person</div><h2>${esc(b.name)}</h2>
+      <div class="bc-top"><div><div class="eyebrow">${ic('building', 14)} One main meter · split equally per person</div><h2>${esc(b.name)}</h2>
         <div class="chips"><span class="chip glass">${ic('users', 13)} ${plural(ppl, 'person')} · ${plural(br.length, 'room')}</span>${last ? dueChip(last.date) : '<span class="chip warn">Needs starting reading</span>'}</div></div>
         <div class="bc-actions"><button class="btn light sm" data-act="openBuilding" data-id="${b.id}">${ic('list', 15)} Bills</button>
           <button class="btn light sm" data-act="newBBill" data-id="${b.id}">${ic('sliders', 15)} Advanced</button>
           <button class="btn light sm" data-act="addRoom" data-id="${b.id}">${ic('plus', 15)} Room</button>
           <button class="icon-btn dark" data-act="editBuilding" data-id="${b.id}" aria-label="Edit building">${ic('edit', 16)}</button></div></div>
       <div class="bc-grid">
-        ${readerHTML('bld', b.id, last, br.filter(r => (+r.occupants || 0) > 0).length, true)}
+        ${readerHTML('bld', b.id, last, ppl, true)}
         <div class="panel">${lb ? `<div class="lbl">${ic('cal', 13)} Latest bill · ${periodLabel(lb)}</div>
             <div class="big" style="margin-top:4px">${peso(lb.total)}</div>
-            <div class="lbl" style="margin-top:2px">${peso(lb.roomShare ?? lb.perPerson)} per room${lb.kwh != null ? ' · ' + fmtNum(lb.kwh) + ' kWh' : ''}</div>
+            <div class="lbl" style="margin-top:2px">${peso(lb.perPerson)} per person${lb.kwh != null ? ' · ' + fmtNum(lb.kwh) + ' kWh' : ''}</div>
             <div style="margin-top:10px;display:grid;gap:6px;border-top:1px solid rgba(255,255,255,.14);padding-top:10px">${br.filter(r => ch.some(c => c.roomId === r.id)).map(r => { const c = ch.find(x => x.roomId === r.id); return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:14px;color:#e0e7ff"><span>${esc(r.name)} · ${plural(ch.filter(x => x.roomId === r.id).length, 'person')}</span><b>${peso(c.perPerson)} each</b></div>`; }).join('')}</div>
             <div class="progress"><i style="width:${pct}%"></i></div>
-            <div class="lbl" style="margin-top:6px">${paidN} of ${plural(ch.length, 'person')} paid · ${pct}% collected</div>`
-          : `<div class="lbl">No building bill yet</div><div style="margin-top:6px;font-size:14px;color:#e0e7ff;line-height:1.5">Type the main meter reading. The bill is split equally across occupied rooms, then each room's share is split among its persons.</div>`}</div>
+            <div class="lbl" style="margin-top:6px">${paidN} of ${plural(ch.length, 'person')} paid · ${pct}% collected</div>
+            <button class="btn light sm" data-act="bbPhoto" data-id="${lb.id}" style="margin-top:10px">Photo</button>`
+          : `<div class="lbl">No building bill yet</div><div style="margin-top:6px;font-size:14px;color:#e0e7ff;line-height:1.5">Type the main meter reading. The bill is split equally among everyone staying in the building.</div>`}</div>
       </div></div>`;
   } else {
     const bills = data.bills.filter(x => br.some(r => r.id === x.roomId));
-    const un = sum(bills.filter(x => !x.paid));
+    const un = owedSum(bills);
     head = `<div class="bcard sub">
       <div class="bc-top"><div><div class="eyebrow">${ic('gauge', 14)} Each room has its own meter</div><h2>${esc(b.name)}</h2>
         <div class="chips"><span class="chip glass">${ic('users', 13)} ${plural(ppl, 'person')} · ${plural(br.length, 'room')}</span>
@@ -527,7 +542,7 @@ function renderHome(data) {
   }
   const m = today().slice(0, 7);
   const un = bills.filter(b => !b.paid);
-  const collected = sum(bills.filter(b => b.paid && (b.paidDate || '').startsWith(m)));
+  const collected = collectedIn(bills, m);
   const billed = sum(bills.filter(b => (b.readingDate || '').startsWith(m)));
   let dueN = 0;
   for (const b of buildings) {
@@ -536,7 +551,7 @@ function renderHome(data) {
   }
   const tile = (icon, bg, fg, label, val) => `<div class="tile"><div class="ti" style="background:${bg};color:${fg}">${ic(icon, 22)}</div><div><div class="lbl">${label}</div><div class="tv">${val}</div></div></div>`;
   view.innerHTML = `<div class="tiles">
-      ${tile('wallet', 'var(--bad-50)', 'var(--bad)', `Unpaid · ${plural(un.length, 'bill')}`, peso(sum(un)))}
+      ${tile('wallet', 'var(--bad-50)', 'var(--bad)', `Unpaid · ${plural(un.length, 'bill')}`, peso(owedSum(un)))}
       ${tile('coins', 'var(--ok-50)', 'var(--ok)', 'Collected this month', peso(collected))}
       ${tile('bolt', 'var(--pri-50)', 'var(--pri)', 'Billed this month', peso(billed))}
       ${tile('clock', 'var(--warn-50)', 'var(--warn)', 'Meters to read', dueN)}
@@ -548,7 +563,7 @@ function billCard(b, label) {
   const sh = b.type === 'share';
   const kv = (k, v) => `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`;
   const kvs = sh
-    ? kv('Building bill', peso(b.buildingTotal)) + kv('Rooms sharing', plural(b.roomCount, 'room')) + kv('Per room', peso(b.roomShare)) + kv('In this room', plural(b.persons, 'person')) + kv('Each', peso(b.perPerson))
+    ? kv('Building bill', peso(b.buildingTotal)) + kv('Split among', plural(b.totalPersons, 'person')) + kv('Each person', peso(b.perPerson)) + kv('Room total', peso(b.roomShare))
     : kv('Reading', `${fmtNum(b.prevReading)} → ${fmtNum(b.currReading)}`) + kv('Used', `${fmtNum(b.kwh)} kWh`) + kv('Rate', `${peso(b.rate)}/kWh`)
       + (b.other ? kv('Other', peso(b.other) + (b.otherNote ? ` <span class="muted">(${esc(b.otherNote)})</span>` : '')) : '')
       + (b.persons > 1 ? kv('Per person', '≈ ' + peso(b.amount / b.persons)) : '');
@@ -557,8 +572,9 @@ function billCard(b, label) {
       <div style="text-align:right"><div class="amt">${b.type === 'share' ? peso(b.perPerson) + ' <span class="lbl">each</span>' : peso(b.amount)}</div>${statusChip(b)}</div></div>
     <div class="kvs">${kvs}</div>
     ${b.paid && b.paidDate ? `<div class="lbl" style="margin-top:10px">${ic('check', 13)} Paid on ${fmtDate(b.paidDate)}</div>` : ''}
+    ${!b.paid && payersOf(b).length ? `<div class="lbl" style="margin-top:10px">Paid by ${payersOf(b).map(p => esc(p.name)).join(', ')} · still owed ${peso(owedOf(b))}</div>` : ''}
     <div class="bill-actions">
-      <button class="btn sm ${b.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${b.id}">${b.paid ? 'Mark unpaid' : ic('check', 15) + ' Mark paid'}</button>
+      ${sh ? `<button class="btn sm ${b.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${b.id}">${b.paid ? 'Mark unpaid' : ic('check', 15) + ' Mark paid'}</button>` : `<button class="btn sm ok" data-act="payPick" data-id="${b.id}">${ic('check', 15)} Who paid?</button>`}
       <button class="btn ghost sm" data-act="sendBill" data-id="${b.id}">${ic('send', 15)} Send</button>
       ${sh ? `<button class="btn ghost sm" data-act="openBuilding" data-id="${b.buildingId}">${ic('building', 15)} Building bill</button>`
            : `<button class="btn ghost sm" data-act="editBill" data-id="${b.id}">${ic('edit', 15)} Edit</button>
@@ -572,7 +588,7 @@ function renderRoom(data) {
   const b = data.buildings.find(x => x.id === r.buildingId) || {};
   const shared = b.mode === 'shared';
   const bills = byDate(data.bills.filter(x => x.roomId === r.id));
-  const due = sum(bills.filter(x => !x.paid)), paid = sum(bills.filter(x => x.paid));
+  const due = owedSum(bills), paid = paidSum(bills);
   setTitle(r.name, b.name);
   $('#topActions').innerHTML = `<button class="btn ghost sm" data-act="editRoom" data-id="${r.id}">${ic('edit', 15)} Edit</button>`;
   const last = shared ? null : roomLast(r, data.bills);
@@ -594,7 +610,7 @@ function renderBuilding(data) {
   if (!b) return go({});
   const rm = Object.fromEntries(data.rooms.map(r => [r.id, r]));
   const bbs = byDate(data.bbills.filter(x => x.buildingId === b.id));
-  setTitle(`${b.name} bills`, 'Main meter, split per room, then per person');
+  setTitle(`${b.name} bills`, 'Main meter, split equally per person');
   $('#topActions').innerHTML = `<button class="btn sm" data-act="newBBill" data-id="${b.id}">${ic('plus', 15)} Bill</button>`;
   if (!bbs.length) { view.innerHTML = `<div class="card empty"><div class="ei">${ic('building', 28)}</div><h3>No building bills yet</h3><p class="muted">Type the main meter reading on the dashboard, or tap + Bill.</p></div>`; return; }
   view.innerHTML = bbs.map(bb => {
@@ -605,13 +621,14 @@ function renderBuilding(data) {
       <div class="bill-top"><div><div class="btitle">${monthName(bb.readingDate.slice(0, 7))}</div><div class="lbl">${ic('cal', 13)} ${periodLabel(bb)}</div></div>
         <div style="text-align:right"><div class="amt">${peso(bb.total)}</div><span class="chip ${paid.length === ch.length ? 'ok' : 'warn'}">${paid.length}/${ch.length} persons paid</span></div></div>
       <div class="kvs">${bb.method === 'reading' ? kv('Main meter', `${fmtNum(bb.prevReading)} → ${fmtNum(bb.currReading)}`) + kv('Used', `${fmtNum(bb.kwh)} kWh`) + kv('Rate', `${peso(bb.rate)}/kWh`) : kv('Bill amount', peso(bb.totalInput))}
-        ${bb.other ? kv('Other', peso(bb.other)) : ''}${kv('Occupied rooms', bb.roomCount)}${kv('Per room', peso(bb.roomShare) + (bb.roundUp ? ' <span class="muted">(rounded)</span>' : ''))}</div>
+        ${bb.other ? kv('Other', peso(bb.other)) : ''}${kv('Persons staying', bb.totalPersons)}${kv('Each person', peso(bb.perPerson) + (bb.roundUp ? ' <span class="muted">(rounded)</span>' : ''))}</div>
       <div class="progress light"><i style="width:${pct}%"></i></div>
       <div class="lbl" style="margin-top:6px">Collected ${peso(sum(paid))} of ${peso(sum(ch))}</div>
       <div class="rlist">${ch.map(c => `<div class="rline"><div class="avatar" style="width:34px;height:34px;font-size:13px;border-radius:10px">${esc(initials((rm[c.roomId] || {}).name || '?'))}</div>
         <div class="grow"><b>${esc(c.personName || 'Person')}</b><div class="lbl">${esc((rm[c.roomId] || {}).name || 'Deleted room')} · ${peso(c.perPerson)} each</div></div>
         <b>${peso(c.amount)}</b><button class="btn sm ${c.paid ? 'ghost' : 'ok'}" data-act="togglePaid" data-id="${c.id}">${c.paid ? 'Paid ✓' : 'Mark paid'}</button></div>`).join('')}</div>
-      <div class="bill-actions"><button class="btn ghost sm" data-act="sendBBill" data-id="${bb.id}">${ic('send', 15)} Send summary</button>
+      <div class="bill-actions"><button class="btn ghost sm" data-act="bbPhoto" data-id="${bb.id}">Photo</button>
+        <button class="btn ghost sm" data-act="sendBBill" data-id="${bb.id}">${ic('send', 15)} Send summary</button>
         <button class="btn ghost sm" data-act="editBBill" data-id="${bb.id}">${ic('edit', 15)} Edit</button>
         <button class="btn ghost sm" style="color:var(--bad)" data-act="delBBill" data-id="${bb.id}">${ic('trash', 15)} Delete</button></div></div>`;
   }).join('');
@@ -623,7 +640,7 @@ function renderUnpaid(data) {
   const rm = Object.fromEntries(data.rooms.map(r => [r.id, r])), bm = Object.fromEntries(data.buildings.map(b => [b.id, b]));
   const un = byDate(data.bills.filter(b => !b.paid));
   view.innerHTML = `<div class="tiles"><div class="tile"><div class="ti" style="background:var(--bad-50);color:var(--bad)">${ic('wallet', 22)}</div>
-      <div><div class="lbl">Total unpaid · ${plural(un.length, 'bill')}</div><div class="tv" style="color:var(--bad)">${peso(sum(un))}</div></div></div></div>
+      <div><div class="lbl">Total unpaid · ${plural(un.length, 'bill')}</div><div class="tv" style="color:var(--bad)">${peso(owedSum(un))}</div></div></div></div>
     <div style="margin-top:16px">${un.length ? un.map(b => { const r = rm[b.roomId] || {}; return billCard(b, `${(bm[r.buildingId] || {}).name || ''} · ${r.name || 'Deleted room'}${b.personName ? ' — ' + b.personName : (r.tenant ? ' — ' + r.tenant : '')}`); }).join('')
       : `<div class="card empty"><div class="ei" style="background:var(--ok-50);color:var(--ok)">${ic('check', 30)}</div><h3>All bills are paid</h3><p class="muted">Nice work — nobody owes anything.</p></div>`}</div>`;
 }
@@ -636,12 +653,12 @@ function renderReports(data) {
   const rows = months.map(m => {
     const bs = data.bills.filter(b => (b.readingDate || '').startsWith(m));
     const kwh = r2(bs.filter(b => b.type === 'room').reduce((s, b) => s + (+b.kwh || 0), 0) + data.bbills.filter(x => (x.readingDate || '').startsWith(m)).reduce((s, x) => s + (+x.kwh || 0), 0));
-    return { m, kwh, billed: sum(bs), coll: sum(bs.filter(b => b.paid)) };
+    return { m, kwh, billed: sum(bs), coll: paidSum(bs) };
   });
   const max = Math.max(...rows.map(r => r.billed), 1);
   const tb = rows.reduce((s, r) => s + r.billed, 0), tc = rows.reduce((s, r) => s + r.coll, 0);
   const perB = data.buildings.map(b => { const bs = data.bills.filter(x => (data.rooms.find(r => r.id === x.roomId) || {}).buildingId === b.id);
-    return `<div class="tile"><div class="ti" style="background:var(--pri-50);color:var(--pri)">${ic('building', 22)}</div><div><div class="lbl">${esc(b.name)} · all time</div><div class="tv">${peso(sum(bs))}</div><div class="lbl">${peso(sum(bs.filter(x => !x.paid)))} unpaid</div></div></div>`; }).join('');
+    return `<div class="tile"><div class="ti" style="background:var(--pri-50);color:var(--pri)">${ic('building', 22)}</div><div><div class="lbl">${esc(b.name)} · all time</div><div class="tv">${peso(sum(bs))}</div><div class="lbl">${peso(owedSum(bs))} unpaid</div></div></div>`; }).join('');
   view.innerHTML = `<div class="tiles">
       <div class="tile"><div class="ti" style="background:var(--pri-50);color:var(--pri)">${ic('bolt', 22)}</div><div><div class="lbl">Billed (${plural(rows.length, 'month')})</div><div class="tv">${peso(tb)}</div></div></div>
       <div class="tile"><div class="ti" style="background:var(--ok-50);color:var(--ok)">${ic('coins', 22)}</div><div><div class="lbl">Collected</div><div class="tv">${peso(tc)}</div><div class="lbl">${tb ? Math.round(tc / tb * 100) : 0}% collection rate</div></div></div>
@@ -680,8 +697,7 @@ async function refreshLatestSplit(bid) {
   if (!bb) return;
   const rooms = (await DB.all('rooms')).filter(r => r.buildingId === bid);
   bb.roomPersons = Object.fromEntries(rooms.map(r => [r.id, +r.occupants || 0]));
-  bb.totalPersons = rooms.reduce((s, r) => s + (+r.occupants || 0), 0);
-  Object.assign(bb, roomSplit(bb.total, bb.roomPersons));
+  Object.assign(bb, personSplit(bb.total, bb.roomPersons, bb.roundUp));
   await DB.put('bbills', bb);
   await writeCharges(bb.id, bb, rooms);
 }
@@ -696,7 +712,7 @@ function updatePreview(i) {
   if (v < last) { out.className = 'rprev e'; out.textContent = `Lower than the last reading (${fmtNum(last)} kWh)`; return; }
   const kwh = r2(v - last), amt = r2(kwh * SET.rate);
   let s = `<b>${fmtNum(kwh)} kWh</b> × ${peso(SET.rate)} = <b>${peso(amt)}</b>`;
-  if (r.dataset.kind === 'bld') s += ppl ? ` ÷ ${plural(ppl, 'occupied room')} = <b>${peso(share(amt, ppl, false))}</b> per room` : ' · no occupied rooms';
+  if (r.dataset.kind === 'bld') s += ppl ? ` ÷ ${plural(ppl, 'person')} = <b>${peso(share(amt, ppl, SET.roundUp))}</b> each` : ' · no one is staying';
   else if (ppl > 1) s += ` · ≈ ${peso(amt / ppl)} each`;
   out.innerHTML = s;
 }
@@ -729,16 +745,16 @@ async function writeCharges(bbId, bb, rooms) {
   const pm = {};
   old.forEach(x => { pm[x.roomId + '|' + (x.personNo || '*')] = x; });
   for (const x of old) await DB.del('bills', x.id);
-  const { roomCount, roomShare } = roomSplit(bb.total, bb.roomPersons);
+  const { totalPersons, perPerson: pp } = personSplit(bb.total, bb.roomPersons, bb.roundUp);
   for (const r of rooms) {
     const n = +(bb.roomPersons[r.id] || 0); if (!n) continue;
-    const pp = share(roomShare, n, bb.roundUp);
+    const roomShare = r2(pp * n);
     const names = (r.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
     for (let i = 1; i <= n; i++) {
       const o = pm[r.id + '|' + i] || pm[r.id + '|*'];
       await DB.put('bills', { type: 'share', bbillId: bbId, roomId: r.id, buildingId: bb.buildingId, period: bb.period,
         readingDate: bb.readingDate, prevDate: bb.prevDate, days: bb.days, personNo: i, personName: names[i - 1] || `Person ${i}`,
-        persons: 1, roomCount, roomShare, buildingTotal: bb.total, perPerson: pp, amount: pp,
+        persons: 1, totalPersons, roomShare, buildingTotal: bb.total, perPerson: pp, amount: pp,
         paid: o ? !!o.paid : false, paidDate: o ? (o.paidDate || '') : '' });
     }
   }
@@ -760,11 +776,11 @@ async function quickBld(id, val) {
   const rd = today(), kwh = r2(v - last.reading), total = r2(kwh * SET.rate);
   const bb = { buildingId: id, method: 'reading', prevReading: last.reading, currReading: v, prevDate: last.date, readingDate: rd,
     days: last.date ? daysBetween(last.date, rd) : null, kwh, rate: SET.rate, totalInput: null, other: 0, otherNote: '',
-    total, totalPersons: ppl, ...roomSplit(total, rp), roundUp: !!SET.roundUp, roomPersons: rp,
+    total, ...personSplit(total, rp, !!SET.roundUp), roundUp: !!SET.roundUp, roomPersons: rp,
     period: rd.slice(0, 7), createdAt: new Date().toISOString() };
   const bbId = await DB.put('bbills', bb);
   await writeCharges(bbId, bb, rooms);
-  toast(`${b.name}: ${peso(total)} saved · ${peso(bb.roomShare)} per room`, async () => {
+  toast(`${b.name}: ${peso(total)} saved · ${peso(bb.perPerson)} per person`, async () => {
     for (const x of await DB.chargesOf(bbId)) await DB.del('bills', x.id); await DB.del('bbills', bbId); render(); });
   render(); return true;
 }
@@ -933,14 +949,14 @@ async function bbillForm(bid, bbId) {
     $$('[data-room]').forEach(i => { const n = Math.max(0, parseInt(i.value) || 0); rp[i.dataset.room] = n; ppl += n; });
     const roundUp = $('#kRound').checked, days = pd && d ? daysBetween(pd, d) : null;
     if (base == null) { $('#kCalc').textContent = method === 'reading' ? 'Enter the previous and present main meter readings.' : 'Enter the total from the electric bill.'; $$('[id^=pay]').forEach(e => e.textContent = '—'); return null; }
-    const total = r2(base + other), { roomCount, roomShare } = roomSplit(total, rp);
+    const total = r2(base + other), { totalPersons, roomCount, perPerson } = personSplit(total, rp, roundUp);
     let collect = 0;
-    for (const [rid, n] of Object.entries(rp)) { if (!n) { $('#pay' + rid).textContent = 'Vacant'; continue; } const pp = share(roomShare, n, roundUp), a = r2(pp * n); collect += a; $('#pay' + rid).innerHTML = `${peso(a)}<div class="lbl">${peso(pp)} each</div>`; }
+    for (const [rid, n] of Object.entries(rp)) { if (!n) { $('#pay' + rid).textContent = 'Vacant'; continue; } const pp = perPerson, a = r2(pp * n); collect += a; $('#pay' + rid).innerHTML = `${peso(a)}<div class="lbl">${peso(pp)} each</div>`; }
     collect = r2(collect);
     $('#kCalc').innerHTML = `${days != null ? plural(days, 'day') + ' · ' : ''}${line}${other ? ` + other ${peso(other)}` : ''}<br>
-      Total <b style="font-size:18px">${peso(total)}</b> ÷ ${plural(roomCount, 'occupied room')} = <b>${peso(roomShare)} per room</b><br><span style="color:var(--mute)">Each room is then split among its own persons.</span>
+      Total <b style="font-size:18px">${peso(total)}</b> ÷ ${plural(totalPersons, 'person')} = <b>${peso(perPerson)} each</b>
       ${ppl && collect !== total ? `<br><span style="color:var(--mute)">To collect: ${peso(collect)} (${collect > total ? '+' : '−'}${peso(Math.abs(collect - total))} rounding)</span>` : ''}`;
-    return { other, kwh, pr, c, rate, totalInput, total, rp, ppl, roomCount, roomShare, roundUp, pd, d, days };
+    return { other, kwh, pr, c, rate, totalInput, total, rp, ppl, totalPersons, roomCount, perPerson, roundUp, pd, d, days };
   };
   const setMethod = m => { method = m; $('#readWrap').classList.toggle('hidden', m !== 'reading'); $('#amtWrap').classList.toggle('hidden', m !== 'amount');
     $('#mRead').classList.toggle('on', m === 'reading'); $('#mAmt').classList.toggle('on', m === 'amount'); calc(); };
@@ -958,12 +974,136 @@ async function bbillForm(bid, bbId) {
     const obj = { ...bb, method, prevDate: v.pd || null, readingDate: v.d, days: v.days,
       prevReading: method === 'reading' ? v.pr : bb.prevReading, currReading: method === 'reading' ? v.c : bb.currReading,
       kwh: v.kwh, rate: v.rate, totalInput: v.totalInput, other: v.other, otherNote: $('#kNote').value.trim(),
-      total: v.total, totalPersons: v.ppl, roomCount: v.roomCount, roomShare: v.roomShare, roundUp: v.roundUp, roomPersons: v.rp, period: v.d.slice(0, 7) };
+      total: v.total, totalPersons: v.totalPersons, roomCount: v.roomCount, perPerson: v.perPerson, roundUp: v.roundUp, roomPersons: v.rp, period: v.d.slice(0, 7) };
+    delete obj.roomShare;
     if (!bbId) obj.createdAt = new Date().toISOString();
     const id = await DB.put('bbills', obj);
     await writeCharges(id, obj, rooms);
     closeModal(); toast(`Building bill saved · ${peso(v.total)}`); render();
   };
+}
+
+/* ================= BILL PHOTO (save or share as an image) ================= */
+const rrect = (x, X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
+function renderBillImage(d) {
+  const W = 900, P = 40, HEAD = 200, ROW = 54, PER = 56;
+  const rowsH = d.rows.length * ROW + 20, peopleH = 90 + d.people.length * PER + 20;
+  const H = HEAD + 40 + rowsH + 30 + peopleH + 30 + 70;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#f5f6fa'; x.fillRect(0, 0, W, H);
+  const g = x.createLinearGradient(0, 0, W, HEAD); g.addColorStop(0, '#4f46e5'); g.addColorStop(1, '#0891b2');
+  x.fillStyle = g; x.fillRect(0, 0, W, HEAD);
+  x.textAlign = 'left';
+  x.fillStyle = '#c7d2fe'; x.font = '600 22px system-ui, sans-serif'; x.fillText(d.kicker, P, 60);
+  x.fillStyle = '#ffffff'; x.font = '700 46px system-ui, sans-serif'; x.fillText(d.title, P, 115);
+  x.fillStyle = '#e0e7ff'; x.font = '400 24px system-ui, sans-serif'; x.fillText(d.subtitle, P, 157);
+  let y = HEAD + 40;
+  const card = h => { rrect(x, P, y, W - 2 * P, h, 18); x.fillStyle = '#ffffff'; x.fill(); };
+  card(rowsH);
+  d.rows.forEach(([k, v], i) => {
+    const ry = y + 10 + i * ROW;
+    x.textAlign = 'left'; x.fillStyle = '#475569'; x.font = '400 24px system-ui, sans-serif'; x.fillText(k, P + 28, ry + 34);
+    x.textAlign = 'right'; x.fillStyle = '#0f172a'; x.font = '600 26px system-ui, sans-serif'; x.fillText(v, W - P - 28, ry + 34);
+    if (i < d.rows.length - 1) { x.fillStyle = '#e2e8f0'; x.fillRect(P + 28, ry + ROW - 4, W - 2 * P - 56, 2); }
+  });
+  y += rowsH + 30;
+  card(peopleH);
+  x.textAlign = 'left'; x.fillStyle = '#0f172a'; x.font = '700 26px system-ui, sans-serif'; x.fillText(d.splitLine, P + 28, y + 52);
+  d.people.forEach(([name, amt], i) => {
+    const py = y + 90 + i * PER;
+    x.textAlign = 'left'; x.fillStyle = '#0f172a'; x.font = '600 24px system-ui, sans-serif'; x.fillText(name, P + 28, py + 32);
+    x.textAlign = 'right'; x.fillStyle = '#4f46e5'; x.font = '700 26px system-ui, sans-serif'; x.fillText(amt, W - P - 28, py + 32);
+    if (i < d.people.length - 1) { x.fillStyle = '#e2e8f0'; x.fillRect(P + 28, py + PER - 4, W - 2 * P - 56, 2); }
+  });
+  y += peopleH + 30;
+  x.textAlign = 'center'; x.fillStyle = '#64748b'; x.font = '400 20px system-ui, sans-serif'; x.fillText(d.footer, W / 2, y + 30);
+  return c;
+}
+async function sharePhoto(d, file) {
+  const blob = await new Promise(res => renderBillImage(d).toBlob(res, 'image/png'));
+  const f = new File([blob], file, { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    try { await navigator.share({ files: [f], title: d.title }); return; }
+    catch (err) { if (err.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file;
+  document.body.appendChild(a); a.click(); a.remove();
+  toast('Bill photo created');
+}
+const photoSlug = s => String(s || 'bill').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// Shared building (one main meter): readings, price, total, then the split per person (no rooms)
+async function bbPhoto(id) {
+  const bb = await DB.get('bbills', id); if (!bb) return;
+  const b = (await DB.get('buildings', bb.buildingId)) || {};
+  const ch = (await DB.chargesOf(id)).sort((p, q) => (p.roomId - q.roomId) || ((p.personNo || 0) - (q.personNo || 0)));
+  const rows = bb.method === 'reading'
+    ? [['Previous reading', `${fmtNum(bb.prevReading)} kWh · ${fmtDate(bb.prevDate)}`], ['Current reading', `${fmtNum(bb.currReading)} kWh · ${fmtDate(bb.readingDate)}`], ['Price per kWh', peso(bb.rate)]]
+    : [['Electric bill', peso(bb.totalInput)]];
+  if (bb.other) rows.push(['Other charges', peso(bb.other)]);
+  rows.push(['Total', peso(bb.total)]);
+  await sharePhoto({
+    kicker: `${(b.name || 'BUILDING').toUpperCase()} · ONE MAIN METER`, title: 'Electric bill', subtitle: periodLabel(bb), rows,
+    splitLine: `${peso(bb.total)} ÷ ${plural(bb.totalPersons, 'person')} = ${peso(bb.perPerson)} each`,
+    people: ch.map(c => [c.personName || 'Person', peso(c.amount)]),
+    footer: `${b.name || 'Building'} · ${fmtDate(today())}`
+  }, `bill-${photoSlug(b.name)}-${bb.readingDate}.png`);
+}
+// Own-meter building: one room's bill with its readings, price, total and split per person
+async function billPhoto(id) {
+  const bl = await DB.get('bills', id); if (!bl) return;
+  const room = (await DB.get('rooms', bl.roomId)) || {}, b = (await DB.get('buildings', room.buildingId)) || {};
+  const n = Math.max(1, +bl.persons || 1), each = share(bl.amount, n, false);
+  const names = (room.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
+  const rows = [['Previous reading', `${fmtNum(bl.prevReading)} kWh · ${fmtDate(bl.prevDate)}`], ['Current reading', `${fmtNum(bl.currReading)} kWh · ${fmtDate(bl.readingDate)}`], ['Price per kWh', peso(bl.rate)]];
+  if (bl.other) rows.push(['Other charges', peso(bl.other)]);
+  rows.push(['Total', peso(bl.amount)]);
+  await sharePhoto({
+    kicker: `${(b.name || 'BUILDING').toUpperCase()} · OWN METER`, title: room.name || 'Room', subtitle: periodLabel(bl), rows,
+    splitLine: `${peso(bl.amount)} ÷ ${plural(n, 'person')} = ${peso(each)} each`,
+    people: Array.from({ length: n }, (_, i) => [names[i] || `Person ${i + 1}`, peso(each)]),
+    footer: `${room.name || 'Room'} · ${fmtDate(today())}`
+  }, `bill-${photoSlug(room.name)}-${bl.readingDate}.png`);
+}
+
+/* ================= OWN-METER BILLS: who paid ================= */
+// A room bill is split equally among its persons; the last person takes any leftover centavo
+function personShares(b) {
+  const n = Math.max(1, +b.persons || 1), each = r2((+b.amount || 0) / n);
+  return Array.from({ length: n }, (_, i) => i < n - 1 ? each : r2((+b.amount || 0) - each * (n - 1)));
+}
+function tenantNames(room, n) {
+  const a = (room.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
+  return Array.from({ length: n }, (_, i) => a[i] || `Person ${i + 1}`);
+}
+async function payPick(id) {
+  const bl = await DB.get('bills', id); if (!bl) return;
+  const room = (await DB.get('rooms', bl.roomId)) || {};
+  const n = Math.max(1, +bl.persons || 1), shares = personShares(bl), names = tenantNames(room, n);
+  if (bl.paid && !payersOf(bl).length) { // marked paid before per-person tracking: everyone paid
+    bl.payments = shares.map((amount, i) => ({ personNo: i + 1, name: names[i], amount, date: bl.paidDate || today() }));
+    await DB.put('bills', bl);
+  }
+  const paidBy = no => payersOf(bl).find(p => p.personNo === no);
+  openModal(`Who paid? · ${esc(room.name || 'Room')}`, `
+    <div class="lbl">${peso(bl.amount)} ÷ ${plural(n, 'person')} · tap Paid for each person who paid. The rest stay payable.</div>
+    <div class="rlist" style="margin-top:12px">${names.map((nm, i) => { const p = paidBy(i + 1);
+      return `<div class="rline"><div class="grow"><b>${esc(nm)}</b><div class="lbl">${p ? 'Paid ' + fmtDate(p.date) : 'Still to pay'}</div></div>
+        <b>${peso(shares[i])}</b><button class="btn sm ${p ? 'ghost' : 'ok'}" data-pay="${i + 1}">${p ? 'Undo' : 'Paid'}</button></div>`; }).join('')}</div>
+    <div class="calc" style="margin-top:12px">Still owed: <b>${peso(owedOf(bl))}</b></div>`);
+  $$('#modalRoot [data-pay]').forEach(btn => btn.onclick = async () => {
+    const no = Number(btn.dataset.pay), cur = await DB.get('bills', id);
+    const sh = personShares(cur), nm = tenantNames(room, Math.max(1, +cur.persons || 1));
+    const was = payersOf(cur).some(p => p.personNo === no);
+    let pays = payersOf(cur);
+    pays = was ? pays.filter(p => p.personNo !== no) : [...pays, { personNo: no, name: nm[no - 1], amount: sh[no - 1], date: today() }];
+    cur.payments = pays;
+    cur.paid = r2(pays.reduce((s, p) => s + (+p.amount || 0), 0)) >= r2(+cur.amount || 0);
+    cur.paidDate = cur.paid ? (cur.paidDate || today()) : '';
+    await DB.put('bills', cur);
+    toast(was ? `${nm[no - 1]}'s payment undone` : `${nm[no - 1]} paid ${peso(sh[no - 1])}${cur.paid ? ' · bill fully paid' : ''}`);
+    render(); payPick(id);
+  });
 }
 
 /* ================= SEND / SHARE ================= */
@@ -989,7 +1129,7 @@ function roomGroups(ch, rooms) {
 function bbLines(bb) {
   return [bb.method === 'reading' ? `Main meter: ${fmtNum(bb.prevReading)} → ${fmtNum(bb.currReading)} = ${fmtNum(bb.kwh)} kWh × ${peso(bb.rate)}` : `Electric bill amount: ${peso(bb.totalInput)}`,
     bb.other ? `Other charges: ${peso(bb.other)}${bb.otherNote ? ' (' + bb.otherNote + ')' : ''}` : null,
-    `Total building bill: ${peso(bb.total)}`, `Split across ${plural(bb.roomCount, 'occupied room')} = ${peso(bb.roomShare)} per room, then among each room's persons`];
+    `Total building bill: ${peso(bb.total)}`, `Split equally among ${plural(bb.totalPersons, 'person')} in the building = ${peso(bb.perPerson)} each`];
 }
 async function sendBill(id) {
   const b = await DB.get('bills', id), r = (await DB.get('rooms', b.roomId)) || {}, bl = (await DB.get('buildings', r.buildingId)) || {};
@@ -1081,11 +1221,14 @@ document.addEventListener('click', async e => {
     case 'newBill': return billForm(id);
     case 'editBill': { const b = await DB.get('bills', id); return billForm(b.roomId, id); }
     case 'sendBill': return sendBill(id);
+    case 'billPhoto': return billPhoto(id);
+    case 'bbPhoto': return bbPhoto(id);
     case 'readSave': { const i = btn.closest('.reader').querySelector('.rin'); if (i.value === '') { i.focus(); return toast('Type the meter reading first'); } return doSave(i); }
     case 'occ': {
       const r = await DB.get('rooms', id); r.occupants = Math.max(0, (+r.occupants || 0) + Number(btn.dataset.d));
       await DB.put('rooms', r); await refreshLatestSplit(r.buildingId); return render();
     }
+    case 'payPick': return payPick(id);
     case 'togglePaid': {
       const b = await DB.get('bills', id);
       b.paid = !b.paid; b.paidDate = b.paid ? today() : '';
