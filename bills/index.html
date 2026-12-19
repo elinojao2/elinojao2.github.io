@@ -207,6 +207,11 @@ td.n,th.n{text-align:right}
 .rcard:active{transform:scale(.99)}
 .reader .rin:focus{animation:ax-pulse 1.6s ease-in-out infinite}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+.exwrap{margin-top:12px}
+.exlist{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.exroom{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.ex-chip{border:1px solid rgba(127,127,190,.45);background:rgba(127,127,190,.14);color:inherit;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;transition:background .2s,opacity .2s}
+.ex-chip.off{border-color:rgba(148,163,184,.5);background:rgba(148,163,184,.14);text-decoration:line-through;opacity:.75}
 </style>
 </head>
 <body>
@@ -464,7 +469,7 @@ async function render() {
 function setTitle(t, sub) { $('#pageTitle').innerHTML = esc(t) + (sub ? `<div class="sub">${esc(sub)}</div>` : ''); }
 
 /* ================= DASHBOARD ================= */
-function readerHTML(kind, id, last, ppl, dark) {
+function readerHTML(kind, id, last, ppl, dark, chips = '') {
   const start = !last;
   return `<div class="reader ${dark ? 'dark' : ''}" data-kind="${kind}" data-id="${id}" data-last="${last ? last.reading : ''}" data-ppl="${ppl}">
     <div class="reader-top"><span>${ic('gauge', 13)} ${start ? 'Starting meter reading' : 'Present meter reading'}</span>
@@ -472,6 +477,7 @@ function readerHTML(kind, id, last, ppl, dark) {
     <div class="reader-row"><input class="rin" type="number" inputmode="decimal" enterkeyhint="done" placeholder="Type meter reading" aria-label="Meter reading">
       <button class="btn ${dark ? '' : ''}" data-act="readSave">${ic('check', 16)} Save</button></div>
     <div class="rprev">${start ? 'Saved as the starting point for billing' : `${peso(SET.rate)} per kWh · computes and saves automatically`}</div>
+    ${chips ? `<div class="exwrap"><div class="lbl">This month's electric bill · tap a name to leave them out</div><div class="exlist">${chips}</div></div>` : ''}
   </div>`;
 }
 
@@ -507,8 +513,8 @@ function roomCard(r, b, data) {
     ${shared ? (due > 0 ? `<div class="rc-amt"><div><div class="lbl">Still to pay</div><div class="amt" style="color:var(--bad)">${peso(due)}</div></div></div>` : '')
       : `${lastBill ? `<div class="rc-amt"><div><div class="lbl">Latest bill · ${fmtShort(lastBill.readingDate)}</div><div class="amt">${peso(lastBill.amount)}</div></div>
           ${due > 0 ? `<div class="bal">Balance<br><b>${peso(due)}</b></div>` : '<div class="bal" style="color:var(--ok)">All paid</div>'}</div>` : ''}
-        ${readerHTML('room', r.id, last, occ, false)}`}
-    ${rentBarHTML(r, data)}
+        ${readerHTML('room', r.id, last, includedCount(r, data), false, exChipsHTML(r, data))}`}
+    ${excludeNoteHTML(r, data)}${rentBarHTML(r, data)}
     <div class="rc-foot">
       ${!shared && lastBill && !lastBill.paid ? `<button class="btn ok sm" data-act="payPick" data-id="${lastBill.id}">${ic('check', 15)} Who paid?</button>` : ''}
       ${!shared && lastBill ? `<button class="btn ghost sm" data-act="sendBill" data-id="${lastBill.id}">${ic('send', 15)} Send</button>` : ''}
@@ -536,7 +542,7 @@ function buildingSection(b, data) {
           <button class="btn light sm" data-act="addRoom" data-id="${b.id}">${ic('plus', 15)} Room</button>
           <button class="icon-btn dark" data-act="editBuilding" data-id="${b.id}" aria-label="Edit building">${ic('edit', 16)}</button></div></div>
       <div class="bc-grid">
-        ${readerHTML('bld', b.id, last, ppl, true)}
+        ${readerHTML('bld', b.id, last, br.reduce((s, r) => s + includedCount(r, data), 0), true, br.map(r => `<div class="exroom"><b>${esc(r.name)}</b>${exChipsHTML(r, data)}</div>`).join(''))}
         <div class="panel">${lb ? `<div class="lbl">${ic('cal', 13)} Latest bill · ${periodLabel(lb)}</div>
             <div class="big" style="margin-top:4px">${peso(lb.total)}</div>
             <div class="lbl" style="margin-top:2px">${peso(lb.perPerson)} per person${lb.kwh != null ? ' · ' + fmtNum(lb.kwh) + ' kWh' : ''}</div>
@@ -632,7 +638,7 @@ function renderRoom(data) {
       <div class="tile"><div class="ti" style="background:var(--ok-50);color:var(--ok)">${ic('coins', 22)}</div><div><div class="lbl">Total paid</div><div class="tv">${peso(paid)}</div></div></div>
     </div>
     ${shared ? '' : `<div class="card" style="margin-top:16px"><div class="section-title" style="margin:0 0 12px"><h3>Read meter</h3>${last ? dueChip(last.date) : ''}</div>
-      ${readerHTML('room', r.id, last, +r.occupants || 0, false)}
+      ${readerHTML('room', r.id, last, includedCount(r, data), false, exChipsHTML(r, data))}
       <div style="margin-top:10px"><button class="btn ghost sm" data-act="newBill" data-id="${r.id}">${ic('sliders', 15)} Advanced bill (other date, charges)</button></div></div>`}
     <div class="section-title"><h3>Bill history</h3><span class="chip neutral">${plural(bills.length, 'bill')}</span></div>
     ${bills.length ? bills.map(x => billCard(x)).join('') : `<div class="card empty"><h3>No bills yet</h3><p class="muted">${shared ? 'Bills appear here when the building bill is saved.' : 'Type the meter reading above to create the first bill.'}</p></div>`}`;
@@ -731,7 +737,7 @@ async function refreshLatestSplit(bid) {
   const bb = byDate(await DB.bbillsOf(bid))[0];
   if (!bb) return;
   const rooms = (await DB.all('rooms')).filter(r => r.buildingId === bid);
-  bb.roomPersons = Object.fromEntries(rooms.map(r => [r.id, +r.occupants || 0]));
+  bb.roomPersons = Object.fromEntries(rooms.map(r => [r.id, billPeople(r, (bb.excluded || {})[r.id]).length]));
   Object.assign(bb, personSplit(bb.total, bb.roomPersons, bb.roundUp));
   await DB.put('bbills', bb);
   await writeCharges(bb.id, bb, rooms);
@@ -756,12 +762,16 @@ async function doSave(i) {
   i.dataset.saving = '1';
   const r = i.closest('.reader'), sb = r.querySelector('[data-act="readSave"]'), label = sb ? sb.innerHTML : '';
   if (sb) { sb.disabled = true; sb.innerHTML = '<span class="spin"></span>'; }
-  const ok = r.dataset.kind === 'bld' ? await quickBld(Number(r.dataset.id), i.value) : await quickRoom(Number(r.dataset.id), i.value);
+  const chips = [...r.querySelectorAll('.ex-chip')];
+  const ok = r.dataset.kind === 'bld'
+    ? await quickBld(Number(r.dataset.id), i.value, chips.reduce((m, c) => { const k = c.dataset.room; m[k] = m[k] || []; if (c.dataset.off === '1') m[k].push(Number(c.dataset.no)); return m; }, {}))
+    : await quickRoom(Number(r.dataset.id), i.value, chips.filter(c => c.dataset.off === '1').map(c => Number(c.dataset.no)));
   if (!ok) { i.dataset.saving = ''; if (sb) { sb.disabled = false; sb.innerHTML = label; } }
 }
-async function quickRoom(id, val) {
+async function quickRoom(id, val, excl) {
   const v = num(val); if (v == null || v < 0) return false;
   const room = await DB.get('rooms', id), bills = await DB.billsOfRoom(id), last = roomLast(room, bills);
+  excl = billExcl(room, excl);
   if (!last) {
     room.startReading = v; room.startDate = today(); await DB.put('rooms', room);
     toast(`${room.name}: starting reading ${fmtNum(v)} kWh saved`, async () => { room.startReading = null; room.startDate = null; await DB.put('rooms', room); render(); });
@@ -769,10 +779,11 @@ async function quickRoom(id, val) {
   }
   if (v < last.reading) { toast(`Not saved — lower than last reading (${fmtNum(last.reading)} kWh)`); return false; }
   if (v === last.reading) { toast('Not saved — same as the last reading'); return false; }
+  if (!billPeople(room, excl).length) { toast('Not saved — no one in this room is in the electric bill'); return false; }
   const rd = today(), kwh = r2(v - last.reading), amount = r2(kwh * SET.rate);
   const bid = await DB.put('bills', { type: 'room', roomId: id, buildingId: room.buildingId, prevReading: last.reading, currReading: v,
     prevDate: last.date, readingDate: rd, days: last.date ? daysBetween(last.date, rd) : null, kwh, rate: SET.rate, other: 0, otherNote: '',
-    amount, persons: +room.occupants || 1, period: rd.slice(0, 7), paid: false, paidDate: '', createdAt: new Date().toISOString() });
+    amount, persons: billPeople(room, excl).length, excluded: excl, period: rd.slice(0, 7), paid: false, paidDate: '', createdAt: new Date().toISOString() });
   toast(`${room.name}: ${fmtNum(kwh)} kWh = ${peso(amount)} saved`, async () => { await DB.del('bills', bid); render(); });
   render(); return true;
 }
@@ -783,19 +794,18 @@ async function writeCharges(bbId, bb, rooms) {
   for (const x of old) await DB.del('bills', x.id);
   const { totalPersons, perPerson: pp } = personSplit(bb.total, bb.roomPersons, bb.roundUp);
   for (const r of rooms) {
-    const n = +(bb.roomPersons[r.id] || 0); if (!n) continue;
+    const people = billPeople(r, (bb.excluded || {})[r.id]).slice(0, +(bb.roomPersons[r.id] || 0)), n = people.length; if (!n) continue;
     const roomShare = r2(pp * n);
-    const names = (r.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
-    for (let i = 1; i <= n; i++) {
+    for (const pe of people) { const i = pe.no;
       const o = pm[r.id + '|' + i] || pm[r.id + '|*'];
       await DB.put('bills', { type: 'share', bbillId: bbId, roomId: r.id, buildingId: bb.buildingId, period: bb.period,
-        readingDate: bb.readingDate, prevDate: bb.prevDate, days: bb.days, personNo: i, personName: names[i - 1] || `Person ${i}`,
+        readingDate: bb.readingDate, prevDate: bb.prevDate, days: bb.days, personNo: i, personName: pe.name,
         persons: 1, totalPersons, roomShare, buildingTotal: bb.total, perPerson: pp, amount: pp,
         paid: o ? !!o.paid : false, paidDate: o ? (o.paidDate || '') : '' });
     }
   }
 }
-async function quickBld(id, val) {
+async function quickBld(id, val, exMap = {}) {
   const v = num(val); if (v == null || v < 0) return false;
   const b = await DB.get('buildings', id), bbs = await DB.bbillsOf(id), last = bldLast(b, bbs);
   if (!last) {
@@ -807,13 +817,14 @@ async function quickBld(id, val) {
   if (v === last.reading) { toast('Not saved — same as the last reading'); return false; }
   const rooms = (await DB.all('rooms')).filter(r => r.buildingId === id);
   const rp = {}; let ppl = 0;
-  rooms.forEach(r => { const n = +r.occupants || 0; rp[r.id] = n; ppl += n; });
+  rooms.forEach(r => { const n = billPeople(r, exMap[r.id]).length; rp[r.id] = n; ppl += n; });
   if (!ppl) { toast('Not saved — set the number of persons on the rooms first'); return false; }
   const rd = today(), kwh = r2(v - last.reading), total = r2(kwh * SET.rate);
   const bb = { buildingId: id, method: 'reading', prevReading: last.reading, currReading: v, prevDate: last.date, readingDate: rd,
     days: last.date ? daysBetween(last.date, rd) : null, kwh, rate: SET.rate, totalInput: null, other: 0, otherNote: '',
     total, ...personSplit(total, rp, !!SET.roundUp), roundUp: !!SET.roundUp, roomPersons: rp,
     period: rd.slice(0, 7), createdAt: new Date().toISOString() };
+  bb.excluded = exMap;
   const bbId = await DB.put('bbills', bb);
   await writeCharges(bbId, bb, rooms);
   toast(`${b.name}: ${peso(total)} saved · ${peso(bb.perPerson)} per person`, async () => {
@@ -851,7 +862,7 @@ async function buildingForm(id) {
   if (id) $('#gDel').onclick = async () => {
     const rooms = (await DB.all('rooms')).filter(r => r.buildingId === id);
     if (!confirm(`Delete ${b.name}, its ${rooms.length} room(s) and ALL their bills? This cannot be undone.`)) return;
-    for (const r of rooms) { for (const x of await DB.billsOfRoom(r.id)) await DB.del('bills', x.id); await DB.del('rooms', r.id); }
+    for (const r of rooms) { for (const x of await DB.billsOfRoom(r.id)) await DB.del('bills', x.id); for (const x of (await DB.all('rents')).filter(x => x.roomId === r.id)) await DB.del('rents', x.id); await DB.del('rooms', r.id); }
     for (const bb of await DB.bbillsOf(id)) await DB.del('bbills', bb.id);
     await DB.del('buildings', id);
     closeModal(); toast('Building deleted'); go({});
@@ -869,6 +880,7 @@ async function roomForm(id, buildingId) {
       <div><label class="f">Contact number</label><input id="fPhone" type="tel" value="${esc(r.phone)}"></div></div>
     <label class="f">Tenant names (separate with commas, one per person)</label><input id="fTenant" value="${esc(r.tenant)}" placeholder="e.g. Juan, Pedro, Maria">
     <label class="f">Monthly room rent (₱)</label><input id="fRent" type="number" inputmode="decimal" step="0.01" value="${esc(r.rent ?? '')}" placeholder="e.g. 2500">
+    <div id="fExcl"></div>
     <div id="fStart" class="two"><div><label class="f">Room meter starting reading</label><input id="fInit" type="number" inputmode="decimal" step="0.01" value="${esc(r.startReading ?? '')}" placeholder="optional"></div>
       <div><label class="f">Date of that reading</label><input id="fDate" type="date" value="${esc(r.startDate || today())}"></div></div>
     <label class="f">Notes</label><textarea id="fNotes" rows="2">${esc(r.notes)}</textarea>
@@ -877,13 +889,22 @@ async function roomForm(id, buildingId) {
       ${id ? `<button class="btn ghost" style="color:var(--bad)" id="fDel">${ic('trash', 16)} Delete room</button>` : ''}</div>`);
   const sync = () => { const b = buildings.find(x => x.id === Number($('#fBld').value)); $('#fStart').classList.toggle('hidden', !b || b.mode === 'shared'); };
   $('#fBld').onchange = sync; sync();
+  let exNow = (r.noElectric || []).map(Number), exPainted = false;
+  const paintExcl = () => {
+    if (exPainted) exNow = [...document.querySelectorAll('.fEx:checked')].map(i => Number(i.value));
+    exPainted = true;
+    const occ = Math.max(0, parseInt($('#fOcc').value) || 0), names = $('#fTenant').value.split(',').map(x => x.trim()).filter(Boolean);
+    $('#fExcl').innerHTML = occ ? `<label class="f">Rent only, left out of the electric bill (starting choice)</label><div class="two">${
+      Array.from({ length: occ }, (_, i) => `<label class="opt"><input type="checkbox" class="fEx" value="${i + 1}" ${exNow.includes(i + 1) ? 'checked' : ''}>${esc(names[i] || 'Person ' + (i + 1))}</label>`).join('')}</div>` : '';
+  };
+  $('#fOcc').addEventListener('input', paintExcl); $('#fTenant').addEventListener('input', paintExcl); paintExcl();
   $('#fSave').onclick = async () => {
     const name = $('#fName').value.trim(), occ = num($('#fOcc').value);
     if (!name) { $('#fErr').textContent = 'Room name is required.'; return; }
     if (occ == null || occ < 0 || !Number.isInteger(occ)) { $('#fErr').textContent = 'Persons must be a whole number, 0 or more.'; return; }
     const sr = num($('#fInit').value);
     await DB.put('rooms', { ...r, buildingId: Number($('#fBld').value), name, occupants: occ, tenant: $('#fTenant').value.trim(),
-      phone: $('#fPhone').value.trim(), rent: num($('#fRent').value) ?? 0, startReading: sr, startDate: sr == null ? null : ($('#fDate').value || today()), notes: $('#fNotes').value.trim() });
+      phone: $('#fPhone').value.trim(), noElectric: [...document.querySelectorAll('.fEx:checked')].map(i => Number(i.value)), rent: num($('#fRent').value) ?? 0, startReading: sr, startDate: sr == null ? null : ($('#fDate').value || today()), notes: $('#fNotes').value.trim() });
     await refreshLatestSplit(Number($('#fBld').value)); closeModal(); toast('Room saved'); render();
   };
   if (id) $('#fDel').onclick = async () => {
@@ -905,7 +926,7 @@ async function billForm(roomId, billId) {
   else {
     const last = roomLast(room, all);
     b = { type: 'room', roomId, buildingId: room.buildingId, prevDate: last ? last.date : '', readingDate: today(),
-          prevReading: last ? last.reading : '', currReading: '', rate: SET.rate, other: 0, otherNote: '', persons: +room.occupants || 1, paid: false, paidDate: '' };
+          prevReading: last ? last.reading : '', currReading: '', rate: SET.rate, other: 0, otherNote: '', persons: electricCount(room), paid: false, paidDate: '' };
   }
   openModal(`${billId ? 'Edit bill' : 'New bill'} · ${esc(room.name)}`, `
     <div class="two"><div><label class="f">Previous reading date</label><input id="bPD" type="date" value="${esc(b.prevDate || '')}"></div>
@@ -954,7 +975,7 @@ async function bbillForm(bid, bbId) {
     const last = bldLast(bld, bbs);
     bb = { buildingId: bid, method: 'reading', prevDate: last ? last.date : '', readingDate: today(), prevReading: last ? last.reading : '',
            currReading: '', rate: SET.rate, totalInput: '', other: 0, otherNote: '', roundUp: !!SET.roundUp,
-           roomPersons: Object.fromEntries(rooms.map(r => [r.id, +r.occupants || 0])) };
+           roomPersons: Object.fromEntries(rooms.map(r => [r.id, electricCount(r)])) };
   }
   let method = bb.method || 'reading';
   openModal(`${bbId ? 'Edit' : 'New'} building bill · ${esc(bld.name)}`, `
@@ -968,10 +989,10 @@ async function bbillForm(bid, bbId) {
     <div id="amtWrap"><label class="f">Total from the electric bill (₱)</label><input id="kTotal" type="number" inputmode="decimal" step="0.01" value="${esc(bb.totalInput ?? '')}" placeholder="e.g. 5230.50"></div>
     <div class="two"><div><label class="f">Other charges (₱)</label><input id="kOther" type="number" inputmode="decimal" step="0.01" value="${esc(bb.other || 0)}"></div>
       <div><label class="f">Other charges note</label><input id="kNote" value="${esc(bb.otherNote || '')}"></div></div>
-    <label class="f">Persons staying (0 = vacant)</label>
+    <label class="f">Persons in the electric bill (rent-only persons excluded)</label>
     <div class="prow lbl" style="font-weight:700"><span>Room</span><span style="text-align:center">Persons</span><span style="text-align:right">Pays</span></div>
     ${rooms.map(r => `<div class="prow"><span><b>${esc(r.name)}</b></span>
-      <input type="number" inputmode="numeric" min="0" step="1" data-room="${r.id}" value="${esc(bb.roomPersons?.[r.id] ?? r.occupants ?? 0)}">
+      <input type="number" inputmode="numeric" min="0" step="1" data-room="${r.id}" value="${esc(bb.roomPersons?.[r.id] ?? electricCount(r))}">
       <span class="amt" id="pay${r.id}">—</span></div>`).join('')}
     <label class="opt"><input type="checkbox" id="kRound" ${bb.roundUp ? 'checked' : ''}>Round each person's share up to the next peso</label>
     <div class="calc" id="kCalc"></div><div id="kErr" class="err"></div>
@@ -1012,7 +1033,7 @@ async function bbillForm(bid, bbId) {
     const obj = { ...bb, method, prevDate: v.pd || null, readingDate: v.d, days: v.days,
       prevReading: method === 'reading' ? v.pr : bb.prevReading, currReading: method === 'reading' ? v.c : bb.currReading,
       kwh: v.kwh, rate: v.rate, totalInput: v.totalInput, other: v.other, otherNote: $('#kNote').value.trim(),
-      total: v.total, totalPersons: v.totalPersons, roomCount: v.roomCount, perPerson: v.perPerson, roundUp: v.roundUp, roomPersons: v.rp, period: v.d.slice(0, 7) };
+      total: v.total, totalPersons: v.totalPersons, roomCount: v.roomCount, perPerson: v.perPerson, roundUp: v.roundUp, roomPersons: v.rp, excluded: bb.excluded || Object.fromEntries(rooms.map(r => [r.id, excludedOf(r)])), period: v.d.slice(0, 7) };
     delete obj.roomShare;
     if (!bbId) obj.createdAt = new Date().toISOString();
     const id = await DB.put('bbills', obj);
@@ -1092,14 +1113,14 @@ async function billPhoto(id) {
   const bl = await DB.get('bills', id); if (!bl) return;
   const room = (await DB.get('rooms', bl.roomId)) || {}, b = (await DB.get('buildings', room.buildingId)) || {};
   const n = Math.max(1, +bl.persons || 1), each = share(bl.amount, n, false);
-  const names = (room.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
+  
   const rows = [['Previous reading', `${fmtNum(bl.prevReading)} kWh · ${fmtDate(bl.prevDate)}`], ['Current reading', `${fmtNum(bl.currReading)} kWh · ${fmtDate(bl.readingDate)}`], ['Price per kWh', peso(bl.rate)]];
   if (bl.other) rows.push(['Other charges', peso(bl.other)]);
   rows.push(['Total', peso(bl.amount)]);
   await sharePhoto({
     kicker: `${(b.name || 'BUILDING').toUpperCase()} · OWN METER`, title: room.name || 'Room', subtitle: periodLabel(bl), rows,
     splitLine: `${peso(bl.amount)} ÷ ${plural(n, 'person')} = ${peso(each)} each`,
-    people: Array.from({ length: n }, (_, i) => [names[i] || `Person ${i + 1}`, peso(each)]),
+    people: billPeople(room, bl.excluded).slice(0, n).map(p => [p.name, peso(each)]),
     footer: `${room.name || 'Room'} · ${fmtDate(today())}`
   }, `bill-${photoSlug(room.name)}-${bl.readingDate}.png`);
 }
@@ -1117,31 +1138,60 @@ function tenantNames(room, n) {
 async function payPick(id, store = 'bills') {
   const bl = await DB.get(store, id); if (!bl) return;
   const room = (await DB.get('rooms', bl.roomId)) || {};
-  const n = Math.max(1, +bl.persons || 1), shares = personShares(bl), names = tenantNames(room, n);
+  const people = peopleOf(room, store, bl), n = Math.max(1, +bl.persons || 1), shares = personShares(bl), rows = people.slice(0, n);
   if (bl.paid && !payersOf(bl).length) { // marked paid before per-person tracking: everyone paid
-    bl.payments = shares.map((amount, i) => ({ personNo: i + 1, name: names[i], amount, date: bl.paidDate || today() }));
+    bl.payments = rows.map((p, i) => ({ personNo: p.no, name: p.name, amount: shares[i], date: bl.paidDate || today() }));
     await DB.put(store, bl);
   }
   const paidBy = no => payersOf(bl).find(p => p.personNo === no);
   openModal(`Who paid? · ${esc(room.name || 'Room')}${store === 'rents' ? ' · room rent' : ''}`, `
     <div class="lbl">${peso(bl.amount)} ÷ ${plural(n, 'person')} · tap Paid for each person who paid. The rest stay payable.</div>
-    <div class="rlist" style="margin-top:12px">${names.map((nm, i) => { const p = paidBy(i + 1);
-      return `<div class="rline"><div class="grow"><b>${esc(nm)}</b><div class="lbl">${p ? 'Paid ' + fmtDate(p.date) : 'Still to pay'}</div></div>
-        <b>${peso(shares[i])}</b><button class="btn sm ${p ? 'ghost' : 'ok'}" data-pay="${i + 1}">${p ? 'Undo' : 'Paid'}</button></div>`; }).join('')}</div>
+    <div class="rlist" style="margin-top:12px">${rows.map((pe, i) => { const p = paidBy(pe.no);
+      return `<div class="rline"><div class="grow"><b>${esc(pe.name)}</b><div class="lbl">${p ? 'Paid ' + fmtDate(p.date) : 'Still to pay'}</div></div>
+        <b>${peso(shares[i])}</b><button class="btn sm ${p ? 'ghost' : 'ok'}" data-pay="${pe.no}">${p ? 'Undo' : 'Paid'}</button></div>`; }).join('')}</div>
     <div class="calc" style="margin-top:12px">Still owed: <b>${peso(owedOf(bl))}</b></div>`);
   $$('#modalRoot [data-pay]').forEach(btn => btn.onclick = async () => {
     const no = Number(btn.dataset.pay), cur = await DB.get(store, id);
-    const sh = personShares(cur), nm = tenantNames(room, Math.max(1, +cur.persons || 1));
+    const curRoom = (await DB.get('rooms', cur.roomId)) || room;
+    const ppl = peopleOf(curRoom, store, cur), idx = ppl.findIndex(p => p.no === no);
+    const pe = ppl[idx] || { no, name: `Person ${no}` }, amount = personShares(cur)[idx] ?? 0;
     const was = payersOf(cur).some(p => p.personNo === no);
-    let pays = payersOf(cur);
-    pays = was ? pays.filter(p => p.personNo !== no) : [...pays, { personNo: no, name: nm[no - 1], amount: sh[no - 1], date: today() }];
+    const pays = was ? payersOf(cur).filter(p => p.personNo !== no) : [...payersOf(cur), { personNo: no, name: pe.name, amount, date: today() }];
     cur.payments = pays;
     cur.paid = r2(pays.reduce((s, p) => s + (+p.amount || 0), 0)) >= r2(+cur.amount || 0);
     cur.paidDate = cur.paid ? (cur.paidDate || today()) : '';
     await DB.put(store, cur);
-    toast(was ? `${nm[no - 1]}'s payment undone` : `${nm[no - 1]} paid ${peso(sh[no - 1])}${cur.paid ? ' · bill fully paid' : ''}`);
+    toast(was ? `${pe.name}'s payment undone` : `${pe.name} paid ${peso(amount)}${cur.paid ? ' · bill fully paid' : ''}`);
     render(); payPick(id, store);
   });
+}
+
+/* ================= RENT-ONLY PERSONS (not in the electric bill) ================= */
+// room.noElectric lists the person numbers (1, 2, 3...) who only pay rent. Everyone else shares the electric bill.
+const excludedOf = r => (r.noElectric || []).map(Number);
+const nameOf = (r, no) => (r.tenant || '').split(',').map(x => x.trim()).filter(Boolean)[no - 1] || `Person ${no}`;
+const allPeople = r => Array.from({ length: +r.occupants || 0 }, (_, i) => ({ no: i + 1, name: nameOf(r, i + 1) }));
+const electricPeople = r => allPeople(r).filter(p => !excludedOf(r).includes(p.no));
+const electricCount = r => electricPeople(r).length;
+const peopleOf = (r, store, bl) => store === 'rents' ? allPeople(r) : billPeople(r, bl ? bl.excluded : undefined);
+// Each electric bill records the person numbers left out (rent only). A new reading starts from the latest bill's choice.
+const billExcl = (r, ex) => (ex === undefined || ex === null ? excludedOf(r) : ex).map(Number);
+const billPeople = (r, ex) => allPeople(r).filter(p => !billExcl(r, ex).includes(p.no));
+function latestExcl(r, data) {
+  const b = data.buildings.find(x => x.id === r.buildingId) || {};
+  if (b.mode === 'shared') { const bb = byDate(data.bbills.filter(x => x.buildingId === r.buildingId))[0]; return billExcl(r, bb && bb.excluded ? bb.excluded[r.id] : undefined); }
+  const bl = byDate(data.bills.filter(x => x.roomId === r.id && x.type === 'room'))[0];
+  return billExcl(r, bl ? bl.excluded : undefined);
+}
+const includedCount = (r, data) => billPeople(r, latestExcl(r, data)).length;
+function exChipsHTML(r, data) {
+  const ex = latestExcl(r, data);
+  return allPeople(r).map(p => { const off = ex.includes(p.no);
+    return `<button type="button" class="ex-chip${off ? ' off' : ''}" data-act="exToggle" data-room="${r.id}" data-no="${p.no}" data-name="${esc(p.name)}" data-off="${off ? 1 : 0}">${off ? '✕ ' : ''}${esc(p.name)}</button>`; }).join('');
+}
+function excludeNoteHTML(r, data) {
+  const ex = latestExcl(r, data).filter(no => no <= (+r.occupants || 0));
+  return ex.length ? `<div class="lbl" style="margin-top:10px">Left out of the latest electric bill (rent only): ${ex.map(no => esc(nameOf(r, no))).join(', ')}</div>` : '';
 }
 
 /* ================= MONTHLY ROOM RENT ================= */
@@ -1309,6 +1359,14 @@ document.addEventListener('click', async e => {
     }
     case 'payPick': return payPick(id);
     case 'payRent': return payPick(id, 'rents');
+    case 'exToggle': {
+      btn.dataset.off = btn.dataset.off === '1' ? '0' : '1';
+      btn.classList.toggle('off', btn.dataset.off === '1');
+      btn.textContent = (btn.dataset.off === '1' ? '✕ ' : '') + btn.dataset.name;
+      const rd = btn.closest('.reader');
+      if (rd) { rd.dataset.ppl = rd.querySelectorAll('.ex-chip[data-off="0"]').length; updatePreview(rd.querySelector('.rin')); }
+      return;
+    }
     case 'togglePaid': {
       const b = await DB.get('bills', id);
       b.paid = !b.paid; b.paidDate = b.paid ? today() : '';
@@ -1336,6 +1394,8 @@ document.addEventListener('click', async e => {
       toast('All data deleted'); return go({});
   }
 });
+
+window.addEventListener('unhandledrejection', e => { toast('Something went wrong. Check the screen and try again.'); console.error(e.reason); });
 
 /* ================= START ================= */
 (async () => {
