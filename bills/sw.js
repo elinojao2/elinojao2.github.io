@@ -1,5 +1,5 @@
 // Offline support: keeps the app files on the device so it opens without internet.
-const CACHE = 'ebill-v5';
+const CACHE = 'ebill-v6';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './icons/building.png', './icons/room.png'];
 
 self.addEventListener('install', e => {

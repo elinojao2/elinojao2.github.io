@@ -287,7 +287,7 @@ const DB = {
 };
 
 /* ================= SETTINGS ================= */
-const DEFAULTS = { name: 'OneFiftynine Boardinghouse', rate: 13, cycle: 30, roundUp: false };
+const DEFAULTS = { name: 'OneFiftynine Boardinghouse', rate: 13, cycle: 30, roundUp: false, rentDue: 5 };
 let SET = { ...DEFAULTS };
 async function loadSettings() { (await DB.all('settings')).forEach(r => SET[r.key] = r.value); }
 async function saveSetting(k, v) { SET[k] = v; await DB.put('settings', { key: k, value: v }); }
@@ -401,11 +401,11 @@ const ICONS = {
 const ic = (n, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
 
 let toastTimer;
-function toast(msg, undo) {
+function toast(msg, undo, label = 'Undo', ms) {
   $$('.toast').forEach(t => t.remove());
   const d = document.createElement('div'); d.className = 'toast'; d.innerHTML = `<span>${esc(msg)}</span>`;
-  if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = async () => { d.remove(); await undo(); toast('Undone'); }; d.appendChild(b); }
-  document.body.appendChild(d); clearTimeout(toastTimer); toastTimer = setTimeout(() => d.remove(), undo ? 7000 : 2400);
+  if (undo) { const b = document.createElement('button'); b.textContent = label; b.onclick = async () => { d.remove(); await undo(); if (label === 'Undo') toast('Undone'); }; d.appendChild(b); }
+  document.body.appendChild(d); clearTimeout(toastTimer); toastTimer = setTimeout(() => d.remove(), ms || (undo ? 7000 : 2400));
 }
 function openModal(title, body) {
   $('#modalRoot').innerHTML = `<div class="modal-bg"><div class="modal"><div class="mh"><h2>${title}</h2><button class="icon-btn" id="mX">${ic('x', 18)}</button></div>${body}</div></div>`;
@@ -603,7 +603,7 @@ function renderHome(data) {
     else rooms.filter(r => r.buildingId === b.id).forEach(r => { const l = roomLast(r, bills); if (!l || isDue(l.date)) dueN++; });
   }
   const tile = (icon, bg, fg, label, val) => `<div class="tile"><div class="ti" style="background:${bg};color:${fg}">${ic(icon, 22)}</div><div><div class="lbl">${label}</div><div class="tv">${val}</div></div></div>`;
-  view.innerHTML = `<div class="tiles">
+  view.innerHTML = backupBannerHTML() + `<div class="tiles">
       ${tile('wallet', 'var(--bad-50)', 'var(--bad)', `Unpaid · ${plural(un.length, 'bill')}`, peso(owedSum(un)))}
       ${tile('coins', 'var(--ok-50)', 'var(--ok)', 'Collected this month', peso(collected))}
       ${tile('bolt', 'var(--pri-50)', 'var(--pri)', 'Billed this month', peso(billed))}
@@ -655,6 +655,7 @@ function renderRoom(data) {
       <div style="margin-top:10px"><button class="btn ghost sm" data-act="newBill" data-id="${r.id}">${ic('sliders', 15)} Advanced bill (other date, charges)</button></div></div>`}
     <div class="section-title"><h3>Bill history</h3><span class="chip neutral">${plural(bills.length, 'bill')}</span></div>
     ${bills.length ? bills.map(x => billCard(x)).join('') : `<div class="card empty"><h3>No bills yet</h3><p class="muted">${shared ? 'Bills appear here when the building bill is saved.' : 'Type the meter reading above to create the first bill.'}</p></div>`}`;
+  view.insertAdjacentHTML('beforeend', rentHistoryHTML(r, data));
 }
 
 /* ================= SHARED BUILDING BILLS ================= */
@@ -722,6 +723,7 @@ function renderReports(data) {
       <tbody>${rows.map(r => `<tr><td><b>${monthName(r.m)}</b><div class="barw"><i style="width:${Math.round(r.billed / max * 100)}%"></i></div></td>
         <td class="n">${fmtNum(r.kwh)}</td><td class="n">${peso(r.billed)}</td><td class="n" style="color:var(--ok)">${peso(r.coll)}</td>
         <td class="n" style="color:${r.billed - r.coll > 0 ? 'var(--bad)' : 'var(--mute)'}">${peso(r2(r.billed - r.coll))}</td></tr>`).join('')}</tbody></table></div>`;
+  view.insertAdjacentHTML('beforeend', rentReportHTML(data));
 }
 
 /* ================= SETTINGS ================= */
@@ -731,6 +733,7 @@ function renderSettings() {
     <label class="f">Boarding house name (shown on bills)</label><input id="sName" value="${esc(SET.name)}">
     <div class="two"><div><label class="f">Rate per kWh (₱)</label><input id="sRate" type="number" inputmode="decimal" step="0.01" value="${esc(SET.rate)}"></div>
       <div><label class="f">Billing cycle (days)</label><input id="sCycle" type="number" inputmode="numeric" step="1" min="1" value="${esc(SET.cycle)}"></div></div>
+    <label class="f">Rent due day of the month (1–28)</label><input id="sRentDue" type="number" inputmode="numeric" step="1" min="1" max="28" value="${esc(SET.rentDue)}">
     <label class="opt"><input type="checkbox" id="sRound" ${SET.roundUp ? 'checked' : ''}>Round each person's share up to the next peso (shared building)</label>
     <div class="m-actions"><button class="btn" data-act="saveSettings">${ic('check', 16)} Save settings</button></div></div>
   <div class="card" style="margin-top:16px"><div class="section-title" style="margin-top:0"><h3>Backup & restore</h3></div>
@@ -902,21 +905,35 @@ async function roomForm(id, buildingId) {
       ${id ? `<button class="btn ghost" style="color:var(--bad)" id="fDel">${ic('trash', 16)} Delete room</button>` : ''}</div>`);
   const sync = () => { const b = buildings.find(x => x.id === Number($('#fBld').value)); $('#fStart').classList.toggle('hidden', !b || b.mode === 'shared'); };
   $('#fBld').onchange = sync; sync();
-  let exNow = (r.noElectric || []).map(Number), exPainted = false;
+  let exNow = (r.noElectric || []).map(Number), stayNow = { ...(r.stays || {}) }, exPainted = false;
+  // Keep typed stay dates when the list is redrawn
+  const readStays = () => {
+    if (exPainted) document.querySelectorAll('.fSin').forEach(i => { const no = i.dataset.no; stayNow[no] = { in: i.value, out: document.querySelector(`.fSout[data-no="${no}"]`).value }; });
+    return stayNow;
+  };
   const paintExcl = () => {
-    if (exPainted) exNow = [...document.querySelectorAll('.fEx:checked')].map(i => Number(i.value));
+    if (exPainted) { exNow = [...document.querySelectorAll('.fEx:checked')].map(i => Number(i.value)); readStays(); }
     exPainted = true;
     const occ = Math.max(0, parseInt($('#fOcc').value) || 0), names = $('#fTenant').value.split(',').map(x => x.trim()).filter(Boolean);
     $('#fExcl').innerHTML = occ ? `<label class="f">Rent only, left out of the electric bill (starting choice)</label><div class="two">${
-      Array.from({ length: occ }, (_, i) => `<label class="opt"><input type="checkbox" class="fEx" value="${i + 1}" ${exNow.includes(i + 1) ? 'checked' : ''}>${esc(names[i] || 'Person ' + (i + 1))}</label>`).join('')}</div>` : '';
+      Array.from({ length: occ }, (_, i) => `<label class="opt"><input type="checkbox" class="fEx" value="${i + 1}" ${exNow.includes(i + 1) ? 'checked' : ''}>${esc(names[i] || 'Person ' + (i + 1))}</label>`).join('')}</div>
+      <label class="f">Stay dates (leave blank = whole month). Room rent is prorated by the days each person stayed.</label>
+      ${Array.from({ length: occ }, (_, i) => { const no = i + 1, s = stayNow[no] || {}; return `<div class="two"><div><label class="f">${esc(names[i] || 'Person ' + no)} · moved in</label><input type="date" class="fSin" data-no="${no}" value="${esc(s.in || '')}"></div><div><label class="f">moved out</label><input type="date" class="fSout" data-no="${no}" value="${esc(s.out || '')}"></div></div>`; }).join('')}` : '';
   };
+  $('#fOcc').addEventListener('input', paintExcl); $('#fTenant').addEventListener('input', paintExcl); paintExcl();
   $('#fOcc').addEventListener('input', paintExcl); $('#fTenant').addEventListener('input', paintExcl); paintExcl();
   $('#fSave').onclick = async () => {
     const name = $('#fName').value.trim(), occ = num($('#fOcc').value);
     if (!name) { $('#fErr').textContent = 'Room name is required.'; return; }
     if (occ == null || occ < 0 || !Number.isInteger(occ)) { $('#fErr').textContent = 'Persons must be a whole number, 0 or more.'; return; }
     const sr = num($('#fInit').value);
-    await DB.put('rooms', { ...r, buildingId: Number($('#fBld').value), name, occupants: occ, tenant: $('#fTenant').value.trim(),
+    const stays = {};
+    for (const [no, st] of Object.entries(readStays())) {
+      if (+no > occ || !(st.in || st.out)) continue;
+      if (st.in && st.out && st.out < st.in) { $('#fErr').textContent = 'A move-out date cannot be before the move-in date.'; return; }
+      stays[no] = { in: st.in || '', out: st.out || '' };
+    }
+    await DB.put('rooms', { ...r, stays, buildingId: Number($('#fBld').value), name, occupants: occ, tenant: $('#fTenant').value.trim(),
       phone: $('#fPhone').value.trim(), noElectric: [...document.querySelectorAll('.fEx:checked')].map(i => Number(i.value)), rent: num($('#fRent').value) ?? 0, startReading: sr, startDate: sr == null ? null : ($('#fDate').value || today()), notes: $('#fNotes').value.trim() });
     await refreshLatestSplit(Number($('#fBld').value)); closeModal(); toast('Room saved'); render();
   };
@@ -990,6 +1007,10 @@ async function bbillForm(bid, bbId) {
            currReading: '', rate: SET.rate, totalInput: '', other: 0, otherNote: '', roundUp: !!SET.roundUp,
            roomPersons: Object.fromEntries(rooms.map(r => [r.id, electricCount(r)])) };
   }
+  const data = await loadAll();
+  // Persons per room follow the rent-only choice, so the form and the saved bill always agree
+  const exMap = Object.fromEntries(rooms.map(r => [r.id, bb.excluded && bb.excluded[r.id] !== undefined ? billExcl(r, bb.excluded[r.id]) : latestExcl(r, data)]));
+  const rpOf = Object.fromEntries(rooms.map(r => [r.id, billPeople(r, exMap[r.id]).length]));
   let method = bb.method || 'reading';
   openModal(`${bbId ? 'Edit' : 'New'} building bill · ${esc(bld.name)}`, `
     <div class="two"><div><label class="f">Previous reading date</label><input id="kPD" type="date" value="${esc(bb.prevDate || '')}"></div>
@@ -1005,8 +1026,9 @@ async function bbillForm(bid, bbId) {
     <label class="f">Persons in the electric bill (rent-only persons excluded)</label>
     <div class="prow lbl" style="font-weight:700"><span>Room</span><span style="text-align:center">Persons</span><span style="text-align:right">Pays</span></div>
     ${rooms.map(r => `<div class="prow"><span><b>${esc(r.name)}</b></span>
-      <input type="number" inputmode="numeric" min="0" step="1" data-room="${r.id}" value="${esc(bb.roomPersons?.[r.id] ?? electricCount(r))}">
+      <span data-room="${r.id}" data-n="${rpOf[r.id]}" style="text-align:center;font-weight:700">${rpOf[r.id]}</span>
       <span class="amt" id="pay${r.id}">—</span></div>`).join('')}
+    <div class="lbl">Rent-only persons are left out automatically. To change them, use the chips on the room's reading panel.</div>
     <label class="opt"><input type="checkbox" id="kRound" ${bb.roundUp ? 'checked' : ''}>Round each person's share up to the next peso</label>
     <div class="calc" id="kCalc"></div><div id="kErr" class="err"></div>
     <div class="m-actions"><button class="btn" id="kSave">${ic('check', 16)} Save building bill</button></div>`);
@@ -1018,7 +1040,7 @@ async function bbillForm(bid, bbId) {
       if (pr != null && c != null) { kwh = r2(c - pr); base = r2(kwh * rate); line = `<b>${fmtNum(kwh)} kWh</b> × ${peso(rate)} = ${peso(base)}`; }
     } else { totalInput = num($('#kTotal').value); if (totalInput != null) { base = totalInput; line = `Bill amount ${peso(base)}`; } }
     const rp = {}; let ppl = 0;
-    $$('[data-room]').forEach(i => { const n = Math.max(0, parseInt(i.value) || 0); rp[i.dataset.room] = n; ppl += n; });
+    $$('[data-room]').forEach(i => { const n = +i.dataset.n || 0; rp[i.dataset.room] = n; ppl += n; });
     const roundUp = $('#kRound').checked, days = pd && d ? daysBetween(pd, d) : null;
     if (base == null) { $('#kCalc').textContent = method === 'reading' ? 'Enter the previous and present main meter readings.' : 'Enter the total from the electric bill.'; $$('[id^=pay]').forEach(e => e.textContent = '—'); return null; }
     const total = r2(base + other), { totalPersons, roomCount, perPerson } = personSplit(total, rp, roundUp);
@@ -1046,7 +1068,7 @@ async function bbillForm(bid, bbId) {
     const obj = { ...bb, method, prevDate: v.pd || null, readingDate: v.d, days: v.days,
       prevReading: method === 'reading' ? v.pr : bb.prevReading, currReading: method === 'reading' ? v.c : bb.currReading,
       kwh: v.kwh, rate: v.rate, totalInput: v.totalInput, other: v.other, otherNote: $('#kNote').value.trim(),
-      total: v.total, totalPersons: v.totalPersons, roomCount: v.roomCount, perPerson: v.perPerson, roundUp: v.roundUp, roomPersons: v.rp, excluded: bb.excluded || Object.fromEntries(rooms.map(r => [r.id, excludedOf(r)])), period: v.d.slice(0, 7) };
+      total: v.total, totalPersons: v.totalPersons, roomCount: v.roomCount, perPerson: v.perPerson, roundUp: v.roundUp, roomPersons: v.rp, excluded: exMap, period: v.d.slice(0, 7) };
     delete obj.roomShare;
     if (!bbId) obj.createdAt = new Date().toISOString();
     const id = await DB.put('bbills', obj);
@@ -1148,33 +1170,38 @@ function tenantNames(room, n) {
   const a = (room.tenant || '').split(',').map(x => x.trim()).filter(Boolean);
   return Array.from({ length: n }, (_, i) => a[i] || `Person ${i + 1}`);
 }
+// Rows to pay on a bill: room rent uses the stored per-person shares (move-in/out prorated); electric uses the equal split
+function payRows(bl, store, room) {
+  if (store === 'rents' && bl.shares) return bl.shares.map(x => ({ no: x.no, name: x.name, amount: x.amount }));
+  const sh = personShares(bl);
+  return peopleOf(room, store, bl).slice(0, Math.max(1, +bl.persons || 1)).map((p, i) => ({ no: p.no, name: p.name, amount: sh[i] ?? 0 }));
+}
 async function payPick(id, store = 'bills') {
   const bl = await DB.get(store, id); if (!bl) return;
   const room = (await DB.get('rooms', bl.roomId)) || {};
-  const people = peopleOf(room, store, bl), n = Math.max(1, +bl.persons || 1), shares = personShares(bl), rows = people.slice(0, n);
+  const rows = payRows(bl, store, room);
   if (bl.paid && !payersOf(bl).length) { // marked paid before per-person tracking: everyone paid
-    bl.payments = rows.map((p, i) => ({ personNo: p.no, name: p.name, amount: shares[i], date: bl.paidDate || today() }));
+    bl.payments = rows.map(p => ({ personNo: p.no, name: p.name, amount: p.amount, date: bl.paidDate || today() }));
     await DB.put(store, bl);
   }
   const paidBy = no => payersOf(bl).find(p => p.personNo === no);
   openModal(`Who paid? · ${esc(room.name || 'Room')}${store === 'rents' ? ' · room rent' : ''}`, `
-    <div class="lbl">${peso(bl.amount)} ÷ ${plural(n, 'person')} · tap Paid for each person who paid. The rest stay payable.</div>
-    <div class="rlist" style="margin-top:12px">${rows.map((pe, i) => { const p = paidBy(pe.no);
+    <div class="lbl">${store === 'rents' ? `Room rent ${peso(bl.amount)}` : `${peso(bl.amount)} ÷ ${plural(rows.length, 'person')}`} · tap Paid for each person who paid. The rest stay payable.</div>
+    <div class="rlist" style="margin-top:12px">${rows.map(pe => { const p = paidBy(pe.no);
       return `<div class="rline"><div class="grow"><b>${esc(pe.name)}</b><div class="lbl">${p ? 'Paid ' + fmtDate(p.date) : 'Still to pay'}</div></div>
-        <b>${peso(shares[i])}</b><button class="btn sm ${p ? 'ghost' : 'ok'}" data-pay="${pe.no}">${p ? 'Undo' : 'Paid'}</button></div>`; }).join('')}</div>
+        <b>${peso(pe.amount)}</b><button class="btn sm ${p ? 'ghost' : 'ok'}" data-pay="${pe.no}">${p ? 'Undo' : 'Paid'}</button></div>`; }).join('')}</div>
     <div class="calc" style="margin-top:12px">Still owed: <b>${peso(owedOf(bl))}</b></div>`);
   $$('#modalRoot [data-pay]').forEach(btn => btn.onclick = async () => {
     const no = Number(btn.dataset.pay), cur = await DB.get(store, id);
     const curRoom = (await DB.get('rooms', cur.roomId)) || room;
-    const ppl = peopleOf(curRoom, store, cur), idx = ppl.findIndex(p => p.no === no);
-    const pe = ppl[idx] || { no, name: `Person ${no}` }, amount = personShares(cur)[idx] ?? 0;
+    const row = payRows(cur, store, curRoom).find(p => p.no === no) || { no, name: `Person ${no}`, amount: 0 };
     const was = payersOf(cur).some(p => p.personNo === no);
-    const pays = was ? payersOf(cur).filter(p => p.personNo !== no) : [...payersOf(cur), { personNo: no, name: pe.name, amount, date: today() }];
+    const pays = was ? payersOf(cur).filter(p => p.personNo !== no) : [...payersOf(cur), { personNo: no, name: row.name, amount: row.amount, date: today() }];
     cur.payments = pays;
     cur.paid = r2(pays.reduce((s, p) => s + (+p.amount || 0), 0)) >= r2(+cur.amount || 0);
     cur.paidDate = cur.paid ? (cur.paidDate || today()) : '';
     await DB.put(store, cur);
-    toast(was ? `${pe.name}'s payment undone` : `${pe.name} paid ${peso(amount)}${cur.paid ? ' · bill fully paid' : ''}`);
+    toast(was ? `${row.name}'s payment undone` : `${row.name} paid ${peso(row.amount)}${cur.paid ? ' · bill fully paid' : ''}`);
     render(); payPick(id, store);
   });
 }
@@ -1208,31 +1235,55 @@ function excludeNoteHTML(r, data) {
 }
 
 /* ================= MONTHLY ROOM RENT ================= */
-// Creates this month's rent bill for each occupied room that has a rent price, and keeps an unpaid bill in step with the room
+// Room rent is shared by the persons staying in the room. Move-in / move-out dates prorate each person's share by the days stayed.
+const dimOf = period => new Date(+period.slice(0, 4), +period.slice(5, 7), 0).getDate();
+function rentDueDate(period) { return `${period}-${String(Math.min(dimOf(period), Math.max(1, Math.min(28, +SET.rentDue || 5)))).padStart(2, '0')}`; }
+function rentPlan(r, period) {
+  const n = Math.max(1, +r.occupants || 0), rent = +r.rent || 0, dim = dimOf(period);
+  const first = `${period}-01`, last = `${period}-${String(dim).padStart(2, '0')}`;
+  const shares = [];
+  for (const p of allPeople(r)) {
+    const s = (r.stays || {})[p.no] || {};
+    const from = s.in && s.in > first ? s.in : first, to = s.out && s.out < last ? s.out : last;
+    const days = from > to ? 0 : daysBetween(from, to) + 1;
+    if (days > 0) shares.push({ no: p.no, name: p.name, days, amount: r2(rent / n * days / dim) });
+  }
+  const amount = r2(rent * shares.reduce((s, x) => s + x.days, 0) / (n * dim));
+  if (shares.length) shares[shares.length - 1].amount = r2(shares[shares.length - 1].amount + amount - shares.reduce((s, x) => s + x.amount, 0));
+  return { amount, persons: shares.length, shares };
+}
+// Creates this month's rent bill for each occupied room with a rent price; keeps an unpaid bill in step with the room
 async function ensureRents() {
   const period = today().slice(0, 7);
   const rooms = await DB.all('rooms'), rents = await DB.all('rents');
   for (const r of rooms) {
-    const n = +r.occupants || 0, rent = +r.rent || 0;
-    if (!rent || !n) continue;
-    const cur = rents.find(x => x.roomId === r.id && x.period === period);
+    if (!(+r.rent > 0) || !(+r.occupants > 0)) continue;
+    const plan = rentPlan(r, period), cur = rents.find(x => x.roomId === r.id && x.period === period);
+    if (!plan.shares.length) continue;
     if (!cur) {
-      try { await P(st('rents', 'readwrite').add({ roomId: r.id, buildingId: r.buildingId, period, amount: rent, persons: n,
-        payments: [], paid: false, paidDate: '', createdAt: new Date().toISOString() })); }
+      try { await P(st('rents', 'readwrite').add({ roomId: r.id, buildingId: r.buildingId, period, ...plan, payments: [], paid: false, paidDate: '', createdAt: new Date().toISOString() })); }
       catch (e) { /* this month's bill was already created */ }
-    } else if (!cur.paid && !payersOf(cur).length && (cur.amount !== rent || cur.persons !== n)) {
-      cur.amount = rent; cur.persons = n; await DB.put('rents', cur);
+    } else if (!cur.paid && !payersOf(cur).length && JSON.stringify(cur.shares || []) !== JSON.stringify(plan.shares)) {
+      Object.assign(cur, plan); await DB.put('rents', cur);
     }
   }
+}
+const rentOwedLine = x => payersOf(x).length && !x.paid ? `<div class="lbl">Partly paid · still owed ${peso(owedOf(x))}</div>` : '';
+function rentShareHTML(x) {
+  const partial = (x.shares || []).some(s => s.days !== dimOf(x.period));
+  return `<div class="lbl">${plural(x.persons || 0, 'person')}${partial ? ' · prorated for move-in / move-out' : ''}</div>`;
+}
+function rentStatusHTML(x) {
+  if (x.paid) return '<span class="chip ok">Rent paid</span>';
+  const due = rentDueDate(x.period), d = daysBetween(today(), due);
+  return d < 0 ? `<span class="chip bad">Overdue · due ${fmtShort(due)}</span>` : `<span class="chip ${d <= 3 ? 'warn' : 'neutral'}">Due ${fmtShort(due)}</span>`;
 }
 function rentBarHTML(r, data) {
   const rent = (data.rents || []).find(x => x.roomId === r.id && x.period === today().slice(0, 7));
   if (!rent) return '';
-  const chip = rent.paid ? '<span class="chip ok">Rent paid</span>'
-    : payersOf(rent).length ? `<span class="chip warn">Still owed ${peso(owedOf(rent))}</span>` : '<span class="chip bad">Rent unpaid</span>';
   return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid #e5e7eb">
-    <div><div class="lbl">Room rent · ${monthName(rent.period)}</div><div class="amt">${peso(rent.amount)}</div></div>
-    <div style="text-align:right">${chip}<div style="margin-top:6px"><button class="btn sm ${rent.paid ? 'ghost' : 'ok'}" data-act="payRent" data-id="${rent.id}">Who paid?</button></div></div></div>`;
+    <div><div class="lbl">Room rent · ${monthName(rent.period)}</div><div class="amt">${peso(rent.amount)}</div>${rentShareHTML(rent)}${rentOwedLine(rent)}</div>
+    <div style="text-align:right">${rentStatusHTML(rent)}<div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end"><button class="btn ghost sm" data-act="sendRent" data-id="${rent.id}">${ic('send', 15)} Send</button><button class="btn sm ${rent.paid ? 'ghost' : 'ok'}" data-act="payRent" data-id="${rent.id}">Who paid?</button></div></div></div>`;
 }
 function rentUnpaidHTML(data) {
   const rm = Object.fromEntries(data.rooms.map(r => [r.id, r])), bm = Object.fromEntries(data.buildings.map(b => [b.id, b]));
@@ -1241,10 +1292,30 @@ function rentUnpaidHTML(data) {
   if (!due.length) return '';
   return `<div class="lbl" style="margin:18px 0 8px">Monthly room rent still to pay · ${peso(owedSum(due))}</div>` + due.map(x => {
     const r = rm[x.roomId];
-    return `<div class="bill"><div class="bill-top"><div><div class="btitle">${esc((bm[r.buildingId] || {}).name || '')} · ${esc(r.name)} — room rent</div><div class="lbl">${monthName(x.period)}</div></div>
-      <div style="text-align:right"><div class="amt">${peso(owedOf(x))}</div>${payersOf(x).length ? '<span class="chip warn">Partly paid</span>' : '<span class="chip bad">Unpaid</span>'}</div></div>
-      <div class="bill-actions"><button class="btn sm ok" data-act="payRent" data-id="${x.id}">Who paid?</button></div></div>`;
+    return `<div class="bill"><div class="bill-top"><div><div class="btitle">${esc((bm[r.buildingId] || {}).name || '')} · ${esc(r.name)} — room rent</div><div class="lbl">${monthName(x.period)} · due ${fmtShort(rentDueDate(x.period))}</div></div>
+      <div style="text-align:right"><div class="amt">${peso(owedOf(x))}</div>${rentStatusHTML(x)}</div></div>
+      ${rentOwedLine(x)}
+      <div class="bill-actions"><button class="btn ghost sm" data-act="sendRent" data-id="${x.id}">${ic('send', 15)} Send</button><button class="btn sm ok" data-act="payRent" data-id="${x.id}">Who paid?</button></div></div>`;
   }).join('');
+}
+function rentHistoryHTML(r, data) {
+  const list = (data.rents || []).filter(x => x.roomId === r.id).sort((a, b) => b.period.localeCompare(a.period));
+  if (!list.length) return '';
+  return `<div class="section-title"><h3>Room rent history</h3><span class="chip neutral">${plural(list.length, 'month')}</span></div>` + list.map(x => `<div class="bill">
+    <div class="bill-top"><div><div class="btitle">${monthName(x.period)}</div><div class="lbl">${ic('cal', 13)} Due ${fmtDate(rentDueDate(x.period))}${x.paid && x.paidDate ? ' · paid ' + fmtDate(x.paidDate) : ''}</div>${rentShareHTML(x)}</div>
+      <div style="text-align:right"><div class="amt">${peso(x.amount)}</div>${rentStatusHTML(x)}</div></div>
+    ${rentOwedLine(x)}
+    <div class="bill-actions"><button class="btn ghost sm" data-act="sendRent" data-id="${x.id}">${ic('send', 15)} Send</button><button class="btn ghost sm" data-act="payRent" data-id="${x.id}">${ic('check', 15)} Who paid?</button></div></div>`).join('');
+}
+function rentReportHTML(data) {
+  const rents = data.rents || [];
+  if (!rents.length) return '';
+  const periods = [...new Set(rents.map(x => x.period))].sort().reverse().slice(0, 12);
+  const rows = periods.map(p => { const xs = rents.filter(x => x.period === p); return { p, n: xs.length, billed: sum(xs), coll: paidSum(xs), unpaid: owedSum(xs) }; });
+  const tb = rows.reduce((s, r) => s + r.billed, 0), tc = rows.reduce((s, r) => s + r.coll, 0);
+  return `<div class="section-title" style="margin-top:22px"><h3>Room rent by month</h3><span class="chip neutral">${tb ? Math.round(tc / tb * 100) : 0}% collected</span></div>
+    <div class="card" style="overflow-x:auto"><table><thead><tr><th>Month</th><th class="n">Rooms</th><th class="n">Billed</th><th class="n">Collected</th><th class="n">Unpaid</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td><b>${monthName(r.p)}</b></td><td class="n">${r.n}</td><td class="n">${peso(r.billed)}</td><td class="n" style="color:var(--ok)">${peso(r.coll)}</td><td class="n" style="color:${r.unpaid > 0 ? 'var(--bad)' : 'var(--mute)'}">${peso(r.unpaid)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 /* ================= DASHBOARD → BUILDING → ROOMS ================= */
@@ -1311,6 +1382,17 @@ async function sendBill(id) {
     `Billing period: ${periodText(b)}`, '', ...mid, '', `TOTAL DUE: ${peso(b.amount)}`, `Status: ${stat(b)}`, '', 'Salamat po! 🙏'].filter(x => x !== null);
   showText('Send bill to tenant', lines.join('\n'));
 }
+async function sendRent(id) {
+  const x = await DB.get('rents', id); if (!x) return;
+  const r = (await DB.get('rooms', x.roomId)) || {}, bl = (await DB.get('buildings', r.buildingId)) || {};
+  const rows = payRows(x, 'rents', r), full = dimOf(x.period);
+  const lines = ['🏠 ROOM RENT', `${SET.name} — ${bl.name || ''}`, '', `Room: ${r.name || ''}`, r.tenant ? `Tenant: ${r.tenant}` : null,
+    `Month: ${monthName(x.period)}`, `Due date: ${fmtDate(rentDueDate(x.period))}`, '',
+    ...rows.map(p => { const s = (x.shares || []).find(q => q.no === p.no), paidP = payersOf(x).some(q => q.personNo === p.no);
+      return `${p.name}: ${peso(p.amount)}${s && s.days !== full ? ` (${plural(s.days, 'day')} this month)` : ''} — ${paidP ? 'PAID ✅' : 'UNPAID'}`; }), '',
+    `TOTAL RENT: ${peso(x.amount)}`, `Status: ${x.paid ? 'PAID' : `UNPAID · still owed ${peso(owedOf(x))}`}`, '', 'Salamat po! 🙏'].filter(v => v !== null);
+  showText('Send rent to tenant', lines.join('\n'));
+}
 async function sendBBill(id) {
   const bb = await DB.get('bbills', id), bl = (await DB.get('buildings', bb.buildingId)) || {};
   const rooms = Object.fromEntries((await DB.all('rooms')).map(r => [r.id, r]));
@@ -1321,6 +1403,12 @@ async function sendBBill(id) {
 }
 
 /* ================= BACKUP ================= */
+function backupBannerHTML() {
+  if (SET.lastBackup && daysBetween(SET.lastBackup, today()) < 14) return '';
+  return `<div class="card" style="margin-bottom:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <div style="flex:1 1 220px"><b>Back up your records</b><div class="lbl">${SET.lastBackup ? 'Last backup ' + fmtDate(SET.lastBackup) : 'No backup yet. Your records are stored only on this device.'}</div></div>
+    <button class="btn sm" data-act="exportJSON">${ic('download', 15)} Download backup</button></div>`;
+}
 async function backupData() {
   const { buildings, rooms, bills, bbills, rents } = await loadAll();
   return JSON.stringify({ app: 'ebill', version: 4, exportedAt: new Date().toISOString(), settings: SET, buildings, rooms, bills, bbills, rents }, null, 1);
@@ -1402,6 +1490,7 @@ document.addEventListener('click', async e => {
     }
     case 'payPick': return payPick(id);
     case 'payRent': return payPick(id, 'rents');
+    case 'sendRent': return sendRent(id);
     case 'exToggle': {
       btn.dataset.off = btn.dataset.off === '1' ? '0' : '1';
       btn.classList.toggle('off', btn.dataset.off === '1');
@@ -1422,12 +1511,14 @@ document.addEventListener('click', async e => {
       const rate = num($('#sRate').value), cycle = parseInt($('#sCycle').value);
       if (rate == null || rate < 0) return toast('Enter a valid rate');
       if (!(cycle > 0)) return toast('Enter a valid billing cycle');
+      const rentDue = parseInt($('#sRentDue').value);
+      if (!(rentDue >= 1 && rentDue <= 28)) return toast('Rent due day must be 1 to 28');
       await saveSetting('name', $('#sName').value.trim() || DEFAULTS.name);
-      await saveSetting('rate', rate); await saveSetting('cycle', cycle); await saveSetting('roundUp', $('#sRound').checked);
+      await saveSetting('rate', rate); await saveSetting('cycle', cycle); await saveSetting('roundUp', $('#sRound').checked); await saveSetting('rentDue', rentDue);
       toast('Settings saved'); return render();
     }
-    case 'exportJSON': download(`electric-bill-backup-${today()}.json`, await backupData(), 'application/json'); return toast('Backup downloaded');
-    case 'copyBackup': return showText('Backup — keep this safe', await backupData());
+    case 'exportJSON': { const txt = await backupData(); download(`electric-bill-backup-${today()}.json`, txt, 'application/json'); await saveSetting('lastBackup', today()); toast('Backup downloaded'); return render(); }
+    case 'copyBackup': { const txt = await backupData(); await saveSetting('lastBackup', today()); return showText('Backup — keep this safe', txt); }
     case 'importJSON': return importForm();
     case 'exportCSV': return exportCSV();
     case 'wipe':
@@ -1448,7 +1539,12 @@ window.addEventListener('unhandledrejection', e => { toast('Something went wrong
     await migrate();
     try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
     render();
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('sw.js').then(reg => reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        nw && nw.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) toast('A new version of the app is ready', () => location.reload(), 'Reload now', 60000); });
+      })).catch(() => {});
+    }
   } catch (e) {
     view.innerHTML = '<div class="card empty"><h3>Could not open the database</h3><p class="muted">' + esc(e && e.message || e) + '</p></div>';
   }
